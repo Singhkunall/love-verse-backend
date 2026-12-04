@@ -549,6 +549,11 @@ io.on("connection", (socket) => {
     socket.to(data.roomId).emit("receive_cinema_reaction", data);
   });
 
+  socket.on("send_cinema_message", (data) => {
+    if (!data?.roomId) return;
+    socket.to(data.roomId).emit("receive_cinema_message", data);
+  });
+
   socket.on('order_placed', (data) => {
     socket.to(data.roomId).emit('order_placed', { 
       placedBy: data.placedBy,
