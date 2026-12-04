@@ -219,11 +219,19 @@ io.on("connection", (socket) => {
   socket.on("send_message", async (data) => {
     try {
       if (!data) return;
-      if (typeof data.message === "string" && data.message.startsWith("http")) {
+      if (
+        typeof data.message === "string" &&
+        data.message.startsWith("http") &&
+        !data.isVideo &&
+        !data.isVoiceNote &&
+        !data.isImage &&
+        !/\.(mp4|webm|ogg|mov|mp3|wav|m4a)(\?.*)?$/i.test(data.message)
+      ) {
         data.isImage = true;
       }
       const newMessage = new Message(data);
-      await newMessage.save();
+      const savedMessage = await newMessage.save();
+      const payload = { ...data, _id: savedMessage._id };
 
       // Determine recipient ID from receiverId, to, or room (format id1_id2)
       let recipientId = data.receiverId || data.to;
@@ -234,11 +242,11 @@ io.on("connection", (socket) => {
 
       // Broadcast to room AND recipient user room in a single chained call (Socket.io deduplicates automatically)
       if (recipientId && data.room) {
-        socket.to(data.room).to(String(recipientId)).emit("receive_message", data);
+        socket.to(data.room).to(String(recipientId)).emit("receive_message", payload);
       } else if (data.room) {
-        socket.to(data.room).emit("receive_message", data);
+        socket.to(data.room).emit("receive_message", payload);
       } else if (recipientId) {
-        io.to(String(recipientId)).emit("receive_message", data);
+        io.to(String(recipientId)).emit("receive_message", payload);
       }
 
       // Dispatch FCM Push Notification (delivers to phone even if app is completely closed/killed)
@@ -438,6 +446,25 @@ io.on("connection", (socket) => {
 
   socket.on("typing", (data) => {
     socket.to(data.room).emit("display_typing", data);
+  });
+
+  socket.on("send_msg_reaction", async (data) => {
+    try {
+      if (!data?.room) return;
+      socket.to(data.room).emit("receive_msg_reaction", data);
+      if (data.messageId) {
+        const msg = await Message.findById(data.messageId);
+        if (msg) {
+          msg.reactions = [
+            ...(msg.reactions || []).filter(r => String(r.userId) !== String(data.userId)),
+            { emoji: data.emoji, userId: String(data.userId) }
+          ];
+          await msg.save();
+        }
+      }
+    } catch (err) {
+      console.error("Message reaction error:", err.message);
+    }
   });
 
   socket.on("new_calendar_event", (data) => {

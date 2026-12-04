@@ -7,6 +7,20 @@ const messageSchema = new mongoose.Schema({
   senderName: String,
   message: String,
   time: String,
+  isImage: { type: Boolean, default: false },
+  isVideo: { type: Boolean, default: false },
+  isVoiceNote: { type: Boolean, default: false },
+  isDisappearing: { type: Boolean, default: false },
+  replyTo: {
+    senderName: String,
+    text: String,
+  },
+  reactions: [
+    {
+      emoji: String,
+      userId: String,
+    },
+  ],
 }, { timestamps: true });
 
 module.exports = mongoose.model('Message', messageSchema);
