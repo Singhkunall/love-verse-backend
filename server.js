@@ -442,6 +442,16 @@ io.on("connection", (socket) => {
       senderName: data.senderName,
       letter: data.letter
     });
+    const parts = String(data.roomId).split("_");
+    const recipientId = data.partnerId || parts.find(id => id && String(id) !== String(socket.userId || data.senderId || ""));
+    if (recipientId) {
+      sendPushNotification({
+        toUserId: recipientId,
+        title: "1-Year Anniversary Love Letter 💌",
+        body: `${data.senderName || "Partner"} wrote a secret anniversary letter for you!`,
+        data: { type: "love", roomId: data.roomId }
+      }).catch(() => {});
+    }
   });
 
   socket.on("typing", (data) => {
@@ -472,9 +482,20 @@ io.on("connection", (socket) => {
   });
 
   socket.on("send_nudge", (data) => {
+    if (!data?.roomId) return;
     socket.to(data.roomId).emit("receive_nudge", {
       senderName: data.senderName,
     });
+    const parts = String(data.roomId).split("_");
+    const recipientId = data.partnerId || parts.find(id => id && String(id) !== String(socket.userId || data.senderId || ""));
+    if (recipientId) {
+      sendPushNotification({
+        toUserId: recipientId,
+        title: "Partner Hug ❤️",
+        body: `${data.senderName || "Partner"} sent you a warm virtual hug! 🤗`,
+        data: { type: "hug", roomId: data.roomId }
+      }).catch(() => {});
+    }
   });
 
   socket.on("update_location", (data) => {
@@ -489,8 +510,17 @@ io.on("connection", (socket) => {
   });
 
   socket.on("mood_updated", (data) => {
-    socket.to(data.roomId).emit("partner_mood_updated");
-    socket.to(data.partnerId).emit("partner_mood_updated");
+    const payload = { mood: data?.mood };
+    if (data?.roomId) socket.to(data.roomId).emit("partner_mood_updated", payload);
+    if (data?.partnerId) {
+      socket.to(data.partnerId).emit("partner_mood_updated", payload);
+      sendPushNotification({
+        toUserId: data.partnerId,
+        title: "Partner Mood Update 😊",
+        body: `Partner is feeling ${data?.mood || "a new mood"}!`,
+        data: { type: "mood", roomId: data?.roomId || "" }
+      }).catch(() => {});
+    }
   });
 
   socket.on("anniversary_updated", (data) => {
