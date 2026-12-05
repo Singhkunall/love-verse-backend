@@ -24,7 +24,7 @@ const generateToken = (id) => {
 
 // --- 1. VERIFIED GOOGLE & PASSWORD LOGIN ---
 exports.googleLogin = async (req, res) => {
-  const { credential, name, email, password, picture } = req.body;
+  const { credential, accessToken, name, email, password, picture } = req.body;
   try {
     let verifiedEmail = null;
     let verifiedName = name;
@@ -40,6 +40,19 @@ exports.googleLogin = async (req, res) => {
       verifiedEmail = payload?.email?.toLowerCase();
       verifiedName = payload?.name || name || 'User';
       verifiedPicture = payload?.picture || picture;
+      isGoogleVerified = true;
+    } else if (accessToken) {
+      const axios = require('axios');
+      const userInfoRes = await axios.get('https://www.googleapis.com/oauth2/v3/userinfo', {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      });
+      const payload = userInfoRes.data;
+      if (!payload?.email) {
+        return res.status(401).json({ message: 'Could not verify Google account.' });
+      }
+      verifiedEmail = String(payload.email).toLowerCase();
+      verifiedName = payload.name || name || 'User';
+      verifiedPicture = payload.picture || picture;
       isGoogleVerified = true;
     } else if (email && password) {
       verifiedEmail = String(email).trim().toLowerCase();
@@ -61,9 +74,12 @@ exports.googleLogin = async (req, res) => {
         }
         const isMatch = await bcrypt.compare(String(password), user.password);
         if (!isMatch) {
-          return res.status(401).json({ message: "Invalid email or password!" });
+          return res.status(401).json({ message: "Incorrect email or password." });
         }
       } else {
+        if (req.body?.mode === 'signin') {
+          return res.status(401).json({ message: "Incorrect email or password." });
+        }
         const hashedPassword = await bcrypt.hash(String(password), 10);
         user = await User.create({
           name: verifiedName || verifiedEmail.split('@')[0],
