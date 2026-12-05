@@ -13,7 +13,9 @@ cloudinary.config({
 
 // --- FIX: Direct Client ID (Taaki 500 Error na aaye) ---
 const GOOGLE_ID = "36124091072-k7t809qm7ttdvjf0c306qmblbvlqo622.apps.googleusercontent.com";
-const googleClient = new OAuth2Client();
+const GOOGLE_SECRET = process.env.GOOGLE_CLIENT_SECRET;
+const BACKEND_URL = process.env.BACKEND_URL || "https://love-verse-backend.onrender.com";
+const googleClient = new OAuth2Client(GOOGLE_ID, GOOGLE_SECRET);
 const JWT_SECRET = process.env.JWT_SECRET || 'merapyarsabsepyara123';
 
 const generateToken = (id) => {
@@ -99,32 +101,66 @@ exports.googleLogin = async (req, res) => {
   }
 };
 exports.googleCallback = async (req, res) => {
-  const { code } = req.query;
+  const { code, state } = req.query;
+  const isMobile = state === 'mobile';
   try {
+    const redirectUri = `${BACKEND_URL}/api/auth/google-callback`;
     const { tokens } = await googleClient.getToken({
       code,
-      redirect_uri: `${process.env.BACKEND_URL}/api/auth/google-callback`,
+      redirect_uri: redirectUri,
     });
-    
+
     const ticket = await googleClient.verifyIdToken({
       idToken: tokens.id_token,
       audience: GOOGLE_ID,
     });
-    
+
     const { name, email, picture } = ticket.getPayload();
-    
-    let user = await User.findOne({ email });
+    const cleanEmail = String(email).toLowerCase();
+
+    let user = await User.findOne({ email: cleanEmail });
     if (!user) {
-      user = await User.create({ name, email, avatar: picture });
+      user = await User.create({ name, email: cleanEmail, avatar: picture, role: "partner1" });
     }
-    
-    const token = jwt.sign({ id: user._id }, JWT_SECRET, { expiresIn: '30d' });
-    
-    // Frontend ko redirect karo token ke saath
-    res.redirect(`https://love-verse-frontend.vercel.app/auth-callback?token=${token}&user=${encodeURIComponent(JSON.stringify({ ...user._doc, token }))}`);
+
+    const token = generateToken(user._id);
+    const safeUser = {
+      _id: user._id,
+      name: user.name,
+      email: user.email,
+      avatar: user.avatar,
+      role: user.role,
+      partnerId: user.partnerId,
+      anniversaryDate: user.anniversaryDate,
+      mood: user.mood,
+      token,
+    };
+
+    const targetBase = isMobile
+      ? 'loveverse://auth-callback'
+      : 'https://love-verse-frontend.vercel.app/auth-callback';
+
+    res.redirect(`${targetBase}?token=${encodeURIComponent(token)}&user=${encodeURIComponent(JSON.stringify(safeUser))}`);
   } catch (error) {
     console.error("Google callback error:", error);
-    res.redirect(`https://love-verse-frontend.vercel.app/login?error=auth_failed`);
+    const errorUrl = isMobile
+      ? 'loveverse://auth-callback?error=auth_failed'
+      : 'https://love-verse-frontend.vercel.app/?error=auth_failed';
+    res.redirect(errorUrl);
+  }
+};
+
+exports.setPassword = async (req, res) => {
+  try {
+    const { password } = req.body;
+    if (!password || String(password).length < 6) {
+      return res.status(400).json({ message: "Password must be at least 6 characters." });
+    }
+    const hashedPassword = await bcrypt.hash(String(password), 10);
+    await User.findByIdAndUpdate(req.userId, { password: hashedPassword });
+    res.status(200).json({ success: true, message: "App password saved! You can now sign in with Email & Password too." });
+  } catch (error) {
+    res.status(500).json({ message: error.message });
   }
 };
 

@@ -10,6 +10,7 @@ const uploadRateLimit = rateLimiter({ windowMs: 60000, max: 30 });
 const { 
   googleLogin,
   googleCallback,
+  setPassword,
   connectPartner, 
   unlinkPartner,
   updateAnniversary, 
@@ -25,6 +26,7 @@ const {
 // --- 1. Pure Google Auth Route ---
 router.post('/google-login', authRateLimit, googleLogin);
 router.get('/google-callback', googleCallback);
+router.post('/set-password', verifyToken, setPassword);
 
 // --- 2. Profile & Connection ---
 router.post('/connect', verifyToken, connectPartner);
