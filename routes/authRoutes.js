@@ -21,13 +21,17 @@ const {
   getMemories,
   deleteMemory,
   getChatHistory,
-  savePushToken
+  savePushToken,
+  requestPasswordReset,
+  resetPasswordWithOtp
 } = require('../controllers/authController');
 
 // --- 1. Pure Google Auth Route ---
 router.post('/google-login', authRateLimit, googleLogin);
 router.get('/google-callback', googleCallback);
 router.post('/set-password', verifyToken, setPassword);
+router.post('/forgot-password', authRateLimit, requestPasswordReset);
+router.post('/reset-password', authRateLimit, resetPasswordWithOtp);
 router.delete('/delete-account', verifyToken, deleteAccount);
 
 // --- 2. Profile & Connection ---

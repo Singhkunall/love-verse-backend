@@ -3,6 +3,8 @@ const Memory = require('../models/Memory');
 const Message = require('../models/Message');
 const jwt = require('jsonwebtoken');
 const bcrypt = require('bcryptjs');
+const crypto = require('crypto');
+const axios = require('axios');
 const { OAuth2Client } = require('google-auth-library');
 const cloudinary = require('cloudinary').v2;
 cloudinary.config({
@@ -379,5 +381,111 @@ exports.savePushToken = async (req, res) => {
   } catch (error) {
     console.error("Save push token error:", error);
     res.status(500).json({ error: "Could not save push token" });
+  }
+};
+
+// --- 12. FORGOT PASSWORD: REQUEST 6-DIGIT OTP ---
+exports.requestPasswordReset = async (req, res) => {
+  try {
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    if (!email) {
+      return res.status(400).json({ message: 'Please enter your email address.' });
+    }
+
+    const user = await User.findOne({ email });
+    if (!user) {
+      return res.status(200).json({
+        message: 'If an account exists for that email, a 6-digit reset code has been sent.'
+      });
+    }
+
+    const otp = crypto.randomInt(100000, 1000000).toString();
+    user.resetOtpHash = await bcrypt.hash(otp, 10);
+    user.resetOtpExpires = new Date(Date.now() + 15 * 60 * 1000);
+    await user.save();
+
+    if (!process.env.BREVO_API_KEY) {
+      return res.status(503).json({
+        message: 'Email delivery is not configured. Please use Google Sign-In or contact support@love-verse.app.'
+      });
+    }
+
+    await axios.post(
+      'https://api.brevo.com/v3/smtp/email',
+      {
+        sender: {
+          name: 'Love-Verse',
+          email: process.env.BREVO_SENDER_EMAIL || 'support@love-verse.app'
+        },
+        to: [{ email: user.email, name: user.name || 'Love-Verse User' }],
+        subject: 'Your Love-Verse password reset code',
+        htmlContent: `
+          <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 480px; margin: 0 auto; padding: 24px; color: #1E1B3A;">
+            <h2 style="margin: 0 0 12px; color: #E6325E;">Reset your Love-Verse password</h2>
+            <p style="margin: 0 0 16px; font-size: 14px; line-height: 1.5; color: #5E5B75;">
+              Use the 6-digit verification code below to reset your password. This code expires in 15 minutes.
+            </p>
+            <div style="font-size: 28px; font-weight: 700; letter-spacing: 6px; padding: 16px 20px; background: #FFF5F7; border: 1px solid #FECDD3; border-radius: 12px; text-align: center; color: #E6325E;">
+              ${otp}
+            </div>
+            <p style="margin: 16px 0 0; font-size: 12px; color: #6B6882;">
+              If you did not request this, you can safely ignore this email.
+            </p>
+          </div>
+        `
+      },
+      {
+        headers: {
+          'api-key': process.env.BREVO_API_KEY,
+          'Content-Type': 'application/json'
+        },
+        timeout: 10000
+      }
+    );
+
+    return res.status(200).json({
+      message: 'If an account exists for that email, a 6-digit reset code has been sent.'
+    });
+  } catch (error) {
+    console.error('Forgot password error:', error?.response?.data || error.message);
+    return res.status(503).json({
+      message: 'Email delivery is temporarily unavailable. Please try Google Sign-In or contact support@love-verse.app.'
+    });
+  }
+};
+
+// --- 13. RESET PASSWORD WITH OTP ---
+exports.resetPasswordWithOtp = async (req, res) => {
+  try {
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const otp = String(req.body?.otp || '').trim();
+    const newPassword = String(req.body?.newPassword || '');
+
+    if (!email || !otp || !newPassword) {
+      return res.status(400).json({ message: 'Email, 6-digit code, and new password are required.' });
+    }
+    if (newPassword.length < 6) {
+      return res.status(400).json({ message: 'New password must be at least 6 characters.' });
+    }
+
+    const user = await User.findOne({ email });
+    if (!user || !user.resetOtpHash || !user.resetOtpExpires || user.resetOtpExpires <= new Date()) {
+      return res.status(400).json({ message: 'Invalid or expired reset code.' });
+    }
+
+    const isMatch = await bcrypt.compare(otp, user.resetOtpHash);
+    if (!isMatch) {
+      return res.status(400).json({ message: 'Invalid or expired reset code.' });
+    }
+
+    user.password = await bcrypt.hash(newPassword, 10);
+    user.resetOtpHash = null;
+    user.resetOtpExpires = null;
+    await user.save();
+
+    return res.status(200).json({ message: 'Password updated! You can now sign in.' });
+  } catch (error) {
+    console.error('Reset password error:', error.message);
+    return res.status(500).json({ message: 'Could not reset password. Please try again.' });
   }
 };
