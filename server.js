@@ -88,6 +88,9 @@ app.use("/api/doodle", verifyToken, doodleRoutes);
 const paymentRoutes = require("./routes/paymentRoutes");
 app.use("/api/payment", verifyToken, paymentRoutes);
 
+const adminRoutes = require("./routes/adminRoutes");
+app.use("/api/admin", verifyToken, adminRoutes);
+
 // --- WATCH TOGETHER STREAM PROXY ROUTE (BYPASSES X-FRAME-OPTIONS) ---
 app.get("/api/stream-proxy", async (req, res) => {
   const targetUrl = req.query.url || "https://net77.cc/home";
