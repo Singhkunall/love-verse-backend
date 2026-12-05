@@ -190,22 +190,23 @@ exports.deleteAccount = async (req, res) => {
   }
 };
 
-// --- 2. CONNECT PARTNER (NO CHANGE) ---
+// --- 2. CONNECT PARTNER ---
 exports.connectPartner = async (req, res) => {
-  const { userId, partnerEmail } = req.body;
+  const { partnerEmail } = req.body;
+  const userId = req.userId;
   try {
     const { io } = require('../server');
-    const partner = await User.findOne({ email: partnerEmail });
+    const partner = await User.findOne({ email: String(partnerEmail || '').trim().toLowerCase() });
     const me = await User.findById(userId);
 
-    if (!partner) return res.status(404).json({ message: "Partner nahi mila! Unhe bhi Google se login karne bolo." });
-    if (partner._id.toString() === userId) return res.status(400).json({ message: "Bhai, khud se connect nahi ho sakte!" });
+    if (!partner) return res.status(404).json({ message: "Partner not found! Ask them to sign in first." });
+    if (partner._id.toString() === String(userId)) return res.status(400).json({ message: "You cannot connect with yourself!" });
 
     await User.findByIdAndUpdate(userId, { partnerId: partner._id, partnerEmail: partner.email });
     await User.findByIdAndUpdate(partner._id, { partnerId: userId, partnerEmail: me.email });
 
     // Real-time notify dono ko
-    io.to(userId).emit("partner_connected");
+    io.to(String(userId)).emit("partner_connected");
     io.to(partner._id.toString()).emit("partner_connected");
 
     res.status(200).json({ message: "Boom! Verse Linked! ❤️" });
@@ -214,26 +215,28 @@ exports.connectPartner = async (req, res) => {
   }
 };
 
-// --- 3. UPDATE ANNIVERSARY (NO CHANGE) ---
+// --- 3. UPDATE ANNIVERSARY ---
 exports.updateAnniversary = async (req, res) => {
-  const { userId, date } = req.body;
+  const { date } = req.body;
+  const userId = req.userId;
   try {
     const user = await User.findByIdAndUpdate(userId, { anniversaryDate: date }, { new: true });
     if (user && user.partnerId) { 
       await User.findByIdAndUpdate(user.partnerId, { anniversaryDate: date }); 
     }
-    res.status(200).json({ message: "Date set ho gayi!", anniversaryDate: user.anniversaryDate });
+    res.status(200).json({ message: "Anniversary date saved!", anniversaryDate: user?.anniversaryDate });
   } catch (error) { 
     res.status(500).json({ message: error.message }); 
   }
 };
 
-// --- 4. UPDATE MOOD (NO CHANGE) ---
+// --- 4. UPDATE MOOD ---
 exports.updateMood = async (req, res) => {
-  const { userId, mood } = req.body;
+  const { mood } = req.body;
+  const userId = req.userId;
   try {
     const user = await User.findByIdAndUpdate(userId, { mood }, { new: true });
-    res.status(200).json({ message: "Mood updated!", mood: user.mood });
+    res.status(200).json({ message: "Mood updated!", mood: user?.mood });
   } catch (error) { 
     res.status(500).json({ message: "Mood update failed" }); 
   }

@@ -59,8 +59,11 @@ router.post('/send-nudge', verifyToken, async (req, res) => {
 
 router.get('/check-nudges/:userId', verifyToken, async (req, res) => {
   try {
-    const nudges = await Nudge.find({ receiverId: req.params.userId, isRead: false });
-    await Nudge.updateMany({ receiverId: req.params.userId }, { isRead: true });
+    if (String(req.params.userId) !== String(req.userId)) {
+      return res.status(403).json({ message: "Forbidden" });
+    }
+    const nudges = await Nudge.find({ receiverId: req.userId, isRead: false });
+    await Nudge.updateMany({ receiverId: req.userId }, { isRead: true });
     res.json(nudges);
   } catch (error) {
     res.status(500).json({ message: "Error checking nudges" });
@@ -68,11 +71,11 @@ router.get('/check-nudges/:userId', verifyToken, async (req, res) => {
 });
 router.post('/update-avatar', verifyToken, uploadRateLimit, async (req, res) => {
   try {
-    const { userId, avatar } = req.body;
+    const { avatar } = req.body;
     const cloudinary = require('cloudinary').v2;
     const upload = await cloudinary.uploader.upload(avatar, { folder: 'avatars' });
     const user = await User.findByIdAndUpdate(
-      userId,
+      req.userId,
       { avatar: upload.secure_url },
       { new: true }
     );
@@ -250,11 +253,11 @@ router.get('/widget/data/:userId', async (req, res) => {
 // Update real battery percentage and sync to partner widget
 router.post('/update-battery', verifyToken, async (req, res) => {
   try {
-    const { userId, batteryLevel } = req.body;
-    if (!userId || batteryLevel === undefined || batteryLevel === null) {
-      return res.status(400).json({ success: false, message: "userId and batteryLevel required" });
+    const { batteryLevel } = req.body;
+    if (batteryLevel === undefined || batteryLevel === null) {
+      return res.status(400).json({ success: false, message: "batteryLevel required" });
     }
-    const user = await User.findByIdAndUpdate(userId, { batteryLevel: Number(batteryLevel) }, { new: true });
+    const user = await User.findByIdAndUpdate(req.userId, { batteryLevel: Number(batteryLevel) }, { new: true });
 
     // Send push to partner to update their widget with this real battery percentage
     if (user && user.partnerId) {
