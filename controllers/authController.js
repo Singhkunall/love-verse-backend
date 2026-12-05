@@ -2,6 +2,7 @@ const User = require('../models/User');
 const Memory = require('../models/Memory');
 const Message = require('../models/Message');
 const jwt = require('jsonwebtoken');
+const bcrypt = require('bcryptjs');
 const { OAuth2Client } = require('google-auth-library');
 const cloudinary = require('cloudinary').v2;
 cloudinary.config({
@@ -19,21 +20,66 @@ const generateToken = (id) => {
   return jwt.sign({ id }, JWT_SECRET, { expiresIn: '30d' });
 };
 
-// --- 1. GOOGLE LOGIN (Scratch se naya login logic) ---
+// --- 1. VERIFIED GOOGLE & PASSWORD LOGIN ---
 exports.googleLogin = async (req, res) => {
-  const { name, email, picture } = req.body;
+  const { credential, name, email, password, picture } = req.body;
   try {
-    if (!email) return res.status(400).json({ message: "Email missing!" });
+    let verifiedEmail = null;
+    let verifiedName = name;
+    let verifiedPicture = picture;
+    let isGoogleVerified = false;
 
-    let user = await User.findOne({ email });
-    if (!user) {
+    if (credential) {
+      const ticket = await googleClient.verifyIdToken({
+        idToken: credential,
+        audience: GOOGLE_ID,
+      });
+      const payload = ticket.getPayload();
+      verifiedEmail = payload?.email?.toLowerCase();
+      verifiedName = payload?.name || name || 'User';
+      verifiedPicture = payload?.picture || picture;
+      isGoogleVerified = true;
+    } else if (email && password) {
+      verifiedEmail = String(email).trim().toLowerCase();
+      if (String(password).length < 6) {
+        return res.status(400).json({ message: "Password must be at least 6 characters." });
+      }
+    } else {
+      return res.status(401).json({ message: "Please sign in with Google or enter your password." });
+    }
+
+    if (!verifiedEmail) return res.status(400).json({ message: "Email missing!" });
+
+    let user = await User.findOne({ email: verifiedEmail });
+
+    if (!isGoogleVerified) {
+      if (user) {
+        if (!user.password) {
+          return res.status(401).json({ message: "This account uses Google Sign-In. Please continue with Google." });
+        }
+        const isMatch = await bcrypt.compare(String(password), user.password);
+        if (!isMatch) {
+          return res.status(401).json({ message: "Invalid email or password!" });
+        }
+      } else {
+        const hashedPassword = await bcrypt.hash(String(password), 10);
+        user = await User.create({
+          name: verifiedName || verifiedEmail.split('@')[0],
+          email: verifiedEmail,
+          password: hashedPassword,
+          avatar: verifiedPicture,
+          role: "partner1"
+        });
+        console.log("🆕 Naya User ban gaya:", verifiedEmail);
+      }
+    } else if (!user) {
       user = await User.create({
-        name,
-        email,
-        avatar: picture,
+        name: verifiedName,
+        email: verifiedEmail,
+        avatar: verifiedPicture,
         role: "partner1"
       });
-      console.log("🆕 Naya User ban gaya:", email);
+      console.log("🆕 Naya Google User ban gaya:", verifiedEmail);
     }
 
     res.status(200).json({
@@ -48,8 +94,8 @@ exports.googleLogin = async (req, res) => {
       token: generateToken(user._id),
     });
   } catch (error) {
-    console.error("❌ Error:", error.message);
-    res.status(500).json({ message: error.message });
+    console.error("❌ Auth Error:", error.message);
+    res.status(401).json({ message: "Authentication failed: " + error.message });
   }
 };
 exports.googleCallback = async (req, res) => {

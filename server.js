@@ -9,11 +9,14 @@ const authRoutes = require("./routes/authRoutes");
 const Message = require("./models/Message");
 const eventRoutes = require("./routes/event.routes");
 const { sendPushNotification } = require("./services/pushService");
+const { verifyToken, verifyRoomAccess, rateLimiter, securityHeaders } = require("./middleware/authMiddleware");
 
 dotenv.config();
 connectDB();
 
 const app = express();
+app.use(securityHeaders);
+app.use(rateLimiter({ windowMs: 60000, max: 200 }));
 
 const allowedOrigins = [
   "http://localhost:5173",
@@ -37,7 +40,7 @@ app.use(
       if (isAllowed || origin.includes("localhost") || origin.startsWith("capacitor://")) {
         return callback(null, true);
       }
-      return callback(null, true); // Allow mobile app access
+      return callback(new Error("Not allowed by CORS"));
     },
     credentials: true,
     methods: ["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
@@ -59,28 +62,28 @@ const io = new Server(server, {
 });
 
 const wishlistRoutes = require("./routes/wishlistRoutes");
-app.use("/api/wishlist", wishlistRoutes);
+app.use("/api/wishlist", verifyToken, wishlistRoutes);
 app.use("/api/auth", authRoutes);
 
 const rouletteRoute = require("./routes/roulette");
-app.use("/api/roulette", rouletteRoute);
+app.use("/api/roulette", verifyToken, rouletteRoute);
 
 const voiceNoteRoutes = require("./routes/voiceNoteRoutes");
-app.use("/api/voice-notes", voiceNoteRoutes);
+app.use("/api/voice-notes", verifyToken, voiceNoteRoutes);
 
 const routineRoutes = require("./routes/routineRoutes");
-app.use("/api/routine", routineRoutes);
+app.use("/api/routine", verifyToken, routineRoutes);
 
 const agoraRoutes = require("./routes/agoraRoutes");
-app.use("/api/agora", agoraRoutes);
+app.use("/api/agora", verifyToken, agoraRoutes);
 
 const universeRoute = require("./routes/universe");
-app.use("/api/universe", universeRoute);
+app.use("/api/universe", verifyToken, universeRoute);
 
-app.use("/api/events", eventRoutes);
+app.use("/api/events", verifyToken, eventRoutes);
 
 const doodleRoutes = require("./routes/doodleRoutes");
-app.use("/api/doodle", doodleRoutes);
+app.use("/api/doodle", verifyToken, doodleRoutes);
 
 // --- WATCH TOGETHER STREAM PROXY ROUTE (BYPASSES X-FRAME-OPTIONS) ---
 app.get("/api/stream-proxy", async (req, res) => {
@@ -150,7 +153,7 @@ app.get("/api/stream-proxy", async (req, res) => {
   }
 });
 
-app.get("/api/chat/history/:roomId", async (req, res) => {
+app.get("/api/chat/history/:roomId", verifyToken, verifyRoomAccess, async (req, res) => {
   try {
     const messages = await Message.find({ room: req.params.roomId }).sort({
       createdAt: 1,

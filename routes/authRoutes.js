@@ -2,6 +2,10 @@ const express = require('express');
 const router = express.Router();
 const Nudge = require('../models/Nudge');
 const User = require('../models/User');
+const { verifyToken, rateLimiter } = require('../middleware/authMiddleware');
+
+const authRateLimit = rateLimiter({ windowMs: 60000, max: 25 });
+const uploadRateLimit = rateLimiter({ windowMs: 60000, max: 30 });
 
 const { 
   googleLogin,
@@ -19,27 +23,27 @@ const {
 } = require('../controllers/authController');
 
 // --- 1. Pure Google Auth Route ---
-router.post('/google-login', googleLogin);
+router.post('/google-login', authRateLimit, googleLogin);
 router.get('/google-callback', googleCallback);
 
 // --- 2. Profile & Connection ---
-router.post('/connect', connectPartner);
-router.post('/unlink', unlinkPartner);
-router.post('/save-push-token', savePushToken);
-router.post('/update-anniversary', updateAnniversary);
-router.post('/update-mood', updateMood);
-router.get('/profile/:id', getUserProfile);
+router.post('/connect', verifyToken, connectPartner);
+router.post('/unlink', verifyToken, unlinkPartner);
+router.post('/save-push-token', verifyToken, savePushToken);
+router.post('/update-anniversary', verifyToken, updateAnniversary);
+router.post('/update-mood', verifyToken, updateMood);
+router.get('/profile/:id', verifyToken, getUserProfile);
 
 // --- 3. Memories Routes ---
-router.post('/add-memory', addMemory);
-router.get('/get-memories', getMemories);
-router.delete('/delete-memory/:id', deleteMemory);
+router.post('/add-memory', verifyToken, addMemory);
+router.get('/get-memories', verifyToken, getMemories);
+router.delete('/delete-memory/:id', verifyToken, deleteMemory);
 
 // --- 4. Chat History ---
-router.get('/chat/history/:roomId', getChatHistory); 
+router.get('/chat/history/:roomId', verifyToken, getChatHistory);
 
 // --- 5. Nudge (Hugs/Pokes) System ---
-router.post('/send-nudge', async (req, res) => {
+router.post('/send-nudge', verifyToken, async (req, res) => {
   try {
     const { senderId, receiverId, roomId } = req.body;
     await Nudge.create({ senderId, receiverId, roomId });
@@ -49,7 +53,7 @@ router.post('/send-nudge', async (req, res) => {
   }
 });
 
-router.get('/check-nudges/:userId', async (req, res) => {
+router.get('/check-nudges/:userId', verifyToken, async (req, res) => {
   try {
     const nudges = await Nudge.find({ receiverId: req.params.userId, isRead: false });
     await Nudge.updateMany({ receiverId: req.params.userId }, { isRead: true });
@@ -58,7 +62,7 @@ router.get('/check-nudges/:userId', async (req, res) => {
     res.status(500).json({ message: "Error checking nudges" });
   }
 });
-router.post('/update-avatar', async (req, res) => {
+router.post('/update-avatar', verifyToken, uploadRateLimit, async (req, res) => {
   try {
     const { userId, avatar } = req.body;
     const cloudinary = require('cloudinary').v2;
@@ -74,7 +78,7 @@ router.post('/update-avatar', async (req, res) => {
   }
 });
 
-router.post('/upload-media', async (req, res) => {
+router.post('/upload-media', verifyToken, uploadRateLimit, async (req, res) => {
   try {
     const { media, resourceType } = req.body;
     const cloudinary = require('cloudinary').v2;
@@ -94,7 +98,7 @@ router.post('/upload-media', async (req, res) => {
 const { sendPushNotification } = require('../services/pushService');
 
 // Upload or update widget photo / selfie
-router.post('/widget/upload-snap', async (req, res) => {
+router.post('/widget/upload-snap', verifyToken, uploadRateLimit, async (req, res) => {
   try {
     const { userId, photo, caption } = req.body;
     if (!userId || !photo) {
@@ -240,7 +244,7 @@ router.get('/widget/data/:userId', async (req, res) => {
 });
 
 // Update real battery percentage and sync to partner widget
-router.post('/update-battery', async (req, res) => {
+router.post('/update-battery', verifyToken, async (req, res) => {
   try {
     const { userId, batteryLevel } = req.body;
     if (!userId || batteryLevel === undefined || batteryLevel === null) {
