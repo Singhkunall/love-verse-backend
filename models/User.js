@@ -20,7 +20,10 @@ const userSchema = new mongoose.Schema({
   heartbeatsSentToday: { type: Number, default: 0 },
   lastHeartbeatReset: { type: Date, default: Date.now },
   batteryLevel: { type: Number, default: null },
-  fcmToken: { type: String, default: null }
+  fcmToken: { type: String, default: null },
+  isPremium: { type: Boolean, default: false },
+  premiumPlan: { type: String, default: null },
+  premiumExpiresAt: { type: Date, default: null }
 }, { timestamps: true });
 
 module.exports = mongoose.model('User', userSchema);

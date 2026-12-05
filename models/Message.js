@@ -11,6 +11,7 @@ const messageSchema = new mongoose.Schema({
   isVideo: { type: Boolean, default: false },
   isVoiceNote: { type: Boolean, default: false },
   isDisappearing: { type: Boolean, default: false },
+  expireAt: { type: Date, default: null, index: { expires: 0 } },
   replyTo: {
     senderName: String,
     text: String,

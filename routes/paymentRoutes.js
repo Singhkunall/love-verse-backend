@@ -1,0 +1,136 @@
+const express = require('express');
+const crypto = require('crypto');
+const Razorpay = require('razorpay');
+const User = require('../models/User');
+
+const router = express.Router();
+
+const PLANS = {
+  monthly: { id: 'monthly', name: 'Love-Verse Plus Monthly', amountPaise: 9900, days: 30 },
+  yearly: { id: 'yearly', name: 'Love-Verse Plus Yearly', amountPaise: 49900, days: 365 },
+};
+
+async function grantCouplePremium(userId, planId) {
+  const plan = PLANS[planId] || PLANS.monthly;
+  const expiresAt = new Date(Date.now() + plan.days * 24 * 60 * 60 * 1000);
+
+  const user = await User.findByIdAndUpdate(
+    userId,
+    { isPremium: true, premiumPlan: plan.id, premiumExpiresAt: expiresAt },
+    { new: true }
+  );
+
+  if (user && user.partnerId) {
+    await User.findByIdAndUpdate(user.partnerId, {
+      isPremium: true,
+      premiumPlan: plan.id,
+      premiumExpiresAt: expiresAt,
+    });
+  }
+
+  try {
+    const { io } = require('../server');
+    const payload = { isPremium: true, premiumPlan: plan.id, premiumExpiresAt: expiresAt };
+    io.to(String(userId)).emit('premium_unlocked', payload);
+    if (user?.partnerId) {
+      io.to(String(user.partnerId)).emit('premium_unlocked', payload);
+    }
+  } catch (e) {}
+
+  return { user, expiresAt, planId: plan.id };
+}
+
+// Create Razorpay order
+router.post('/create-order', async (req, res) => {
+  try {
+    const { planId = 'monthly' } = req.body;
+    const plan = PLANS[planId] || PLANS.monthly;
+    const keyId = process.env.RAZORPAY_KEY_ID;
+    const keySecret = process.env.RAZORPAY_KEY_SECRET;
+
+    if (!keyId || !keySecret) {
+      return res.status(503).json({
+        configured: false,
+        message: 'Razorpay keys not configured on server yet. Use a promo code or add RAZORPAY_KEY_ID & RAZORPAY_KEY_SECRET.',
+      });
+    }
+
+    const razorpay = new Razorpay({ key_id: keyId, key_secret: keySecret });
+    const order = await razorpay.orders.create({
+      amount: plan.amountPaise,
+      currency: 'INR',
+      receipt: `lv_${req.userId}_${Date.now()}`.slice(0, 40),
+      notes: { userId: String(req.userId), planId: plan.id },
+    });
+
+    res.json({
+      configured: true,
+      keyId,
+      orderId: order.id,
+      amount: order.amount,
+      currency: order.currency,
+      planName: plan.name,
+    });
+  } catch (err) {
+    console.error('Razorpay create-order error:', err.message);
+    res.status(500).json({ message: 'Could not create payment order' });
+  }
+});
+
+// Verify Razorpay payment signature and unlock Premium for both partners
+router.post('/verify', async (req, res) => {
+  try {
+    const { razorpay_order_id, razorpay_payment_id, razorpay_signature, planId = 'monthly' } = req.body;
+    const keySecret = process.env.RAZORPAY_KEY_SECRET;
+
+    if (!keySecret || !razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
+      return res.status(400).json({ message: 'Invalid payment verification payload' });
+    }
+
+    const generated = crypto
+      .createHmac('sha256', keySecret)
+      .update(`${razorpay_order_id}|${razorpay_payment_id}`)
+      .digest('hex');
+
+    if (generated !== razorpay_signature) {
+      return res.status(400).json({ message: 'Payment signature verification failed!' });
+    }
+
+    const result = await grantCouplePremium(req.userId, planId);
+    res.json({
+      success: true,
+      isPremium: true,
+      premiumPlan: result.planId,
+      premiumExpiresAt: result.expiresAt,
+      message: 'Love-Verse Plus unlocked for you and your partner! 👑💖',
+    });
+  } catch (err) {
+    console.error('Razorpay verify error:', err.message);
+    res.status(500).json({ message: 'Payment verification error' });
+  }
+});
+
+// Redeem promo / launch code (for client demos or promotional access)
+router.post('/redeem-promo', async (req, res) => {
+  try {
+    const code = String(req.body?.code || '').trim().toUpperCase();
+    const validCode = String(process.env.PROMO_CODE || 'LOVEVERSE100').trim().toUpperCase();
+
+    if (!code || code !== validCode) {
+      return res.status(400).json({ message: 'Invalid promo code!' });
+    }
+
+    const result = await grantCouplePremium(req.userId, 'yearly');
+    res.json({
+      success: true,
+      isPremium: true,
+      premiumPlan: result.planId,
+      premiumExpiresAt: result.expiresAt,
+      message: 'Promo code applied! Love-Verse Plus unlocked for both partners! 👑✨',
+    });
+  } catch (err) {
+    res.status(500).json({ message: 'Could not redeem promo code' });
+  }
+});
+
+module.exports = router;

@@ -85,6 +85,9 @@ app.use("/api/events", verifyToken, eventRoutes);
 const doodleRoutes = require("./routes/doodleRoutes");
 app.use("/api/doodle", verifyToken, doodleRoutes);
 
+const paymentRoutes = require("./routes/paymentRoutes");
+app.use("/api/payment", verifyToken, paymentRoutes);
+
 // --- WATCH TOGETHER STREAM PROXY ROUTE (BYPASSES X-FRAME-OPTIONS) ---
 app.get("/api/stream-proxy", async (req, res) => {
   const targetUrl = req.query.url || "https://net77.cc/home";
@@ -231,6 +234,9 @@ io.on("connection", (socket) => {
         !/\.(mp4|webm|ogg|mov|mp3|wav|m4a)(\?.*)?$/i.test(data.message)
       ) {
         data.isImage = true;
+      }
+      if (data.isDisappearing) {
+        data.expireAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
       }
       const newMessage = new Message(data);
       const savedMessage = await newMessage.save();

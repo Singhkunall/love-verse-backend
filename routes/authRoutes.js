@@ -11,6 +11,7 @@ const {
   googleLogin,
   googleCallback,
   setPassword,
+  deleteAccount,
   connectPartner, 
   unlinkPartner,
   updateAnniversary, 
@@ -27,6 +28,7 @@ const {
 router.post('/google-login', authRateLimit, googleLogin);
 router.get('/google-callback', googleCallback);
 router.post('/set-password', verifyToken, setPassword);
+router.delete('/delete-account', verifyToken, deleteAccount);
 
 // --- 2. Profile & Connection ---
 router.post('/connect', verifyToken, connectPartner);

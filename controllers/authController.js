@@ -93,6 +93,9 @@ exports.googleLogin = async (req, res) => {
       partnerId: user.partnerId,
       anniversaryDate: user.anniversaryDate,
       mood: user.mood,
+      isPremium: Boolean(user.isPremium),
+      premiumPlan: user.premiumPlan || null,
+      premiumExpiresAt: user.premiumExpiresAt || null,
       token: generateToken(user._id),
     });
   } catch (error) {
@@ -133,6 +136,9 @@ exports.googleCallback = async (req, res) => {
       partnerId: user.partnerId,
       anniversaryDate: user.anniversaryDate,
       mood: user.mood,
+      isPremium: Boolean(user.isPremium),
+      premiumPlan: user.premiumPlan || null,
+      premiumExpiresAt: user.premiumExpiresAt || null,
       token,
     };
 
@@ -159,6 +165,26 @@ exports.setPassword = async (req, res) => {
     const hashedPassword = await bcrypt.hash(String(password), 10);
     await User.findByIdAndUpdate(req.userId, { password: hashedPassword });
     res.status(200).json({ success: true, message: "App password saved! You can now sign in with Email & Password too." });
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+};
+
+exports.deleteAccount = async (req, res) => {
+  try {
+    const user = await User.findById(req.userId);
+    if (!user) return res.status(404).json({ message: "User not found" });
+
+    if (user.partnerId) {
+      await User.findByIdAndUpdate(user.partnerId, {
+        partnerId: null,
+        partnerEmail: null,
+      });
+    }
+    await Memory.deleteMany({ userId: req.userId });
+    await User.findByIdAndDelete(req.userId);
+
+    res.status(200).json({ success: true, message: "Account and associated data permanently deleted." });
   } catch (error) {
     res.status(500).json({ message: error.message });
   }
