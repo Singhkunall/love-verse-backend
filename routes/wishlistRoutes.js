@@ -1,15 +1,18 @@
 const express = require('express');
 const router = express.Router();
+const crypto = require('crypto');
 const Wishlist = require('../models/Wishlist');
 const axios = require('axios');
 const cheerio = require('cheerio');
-const Razorpay = require('razorpay'); // Razorpay import kiya
+const Razorpay = require('razorpay');
+const { verifyRoomAccess } = require('../middleware/authMiddleware');
 
-// --- RAZORPAY CONFIG (Apni Keys Yahan Daalo) ---
-const razorpay = new Razorpay({
-  key_id: 'rzp_test_XXXXXXXXXXXXXX', // Dashboard se lein
-  key_secret: 'XXXXXXXXXXXXXX',      // Dashboard se lein
-});
+const getRazorpayClient = () => {
+  const keyId = process.env.RAZORPAY_KEY_ID;
+  const keySecret = process.env.RAZORPAY_KEY_SECRET;
+  if (!keyId || !keySecret) return null;
+  return new Razorpay({ key_id: keyId, key_secret: keySecret });
+};
 
 // --- 1. HD MULTI-SOURCE SEARCH ---
 router.get('/search-products', async (req, res) => {
@@ -20,6 +23,7 @@ router.get('/search-products', async (req, res) => {
     const searchUrl = `https://www.amazon.in/s?k=${encodeURIComponent(q)}`;
     
     const { data } = await axios.get(searchUrl, {
+      timeout: 10000,
       headers: {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36',
         'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
@@ -69,9 +73,16 @@ router.get('/search-products', async (req, res) => {
 // --- 2. PAYMENT: ORDER CREATE (Razorpay) ---
 router.post('/checkout', async (req, res) => {
   try {
-    const { amount } = req.body;
+    const razorpay = getRazorpayClient();
+    if (!razorpay) {
+      return res.status(503).json({ error: "Payment gateway is not configured" });
+    }
+    const amount = Number(req.body?.amount);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      return res.status(400).json({ error: "Valid amount is required" });
+    }
     const options = {
-      amount: Number(amount * 100), // Paise mein
+      amount: Math.round(amount * 100), // Paise mein
       currency: "INR",
       receipt: `rcpt_${Date.now()}`,
     };
@@ -85,21 +96,38 @@ router.post('/checkout', async (req, res) => {
 // --- 3. PAYMENT: VERIFY & UPDATE WISHLIST ---
 router.post('/verify', async (req, res) => {
   try {
-    const { itemId } = req.body;
-    
-    // Agar item wishlist se kharida ja raha hai (uske paas _id hai)
-    if (itemId) {
-      await Wishlist.findByIdAndUpdate(itemId, { isBought: true });
-      return res.json({ success: true, message: "Marked as bought!" });
+    const { itemId, razorpay_order_id, razorpay_payment_id, razorpay_signature } = req.body || {};
+    const keySecret = process.env.RAZORPAY_KEY_SECRET;
+    if (!keySecret) {
+      return res.status(503).json({ error: "Payment gateway is not configured" });
     }
-    
-    res.json({ success: true, message: "Simulated success!" });
+    if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
+      return res.status(400).json({ error: "Missing Razorpay payment verification fields" });
+    }
+
+    const expectedSig = crypto
+      .createHmac('sha256', keySecret)
+      .update(`${razorpay_order_id}|${razorpay_payment_id}`)
+      .digest('hex');
+
+    const sigBuf = Buffer.from(String(razorpay_signature));
+    const expBuf = Buffer.from(expectedSig);
+    if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+      return res.status(400).json({ error: "Invalid payment signature" });
+    }
+
+    if (itemId) {
+      await Wishlist.findByIdAndUpdate(itemId, { isOrdered: true });
+      return res.json({ success: true, message: "Marked as ordered!" });
+    }
+
+    res.json({ success: true, message: "Payment verified!" });
   } catch (err) {
     res.status(500).json({ error: "Update fail ho gaya" });
   }
 });
 // --- 4. EXISTING ROUTES ---
-router.get('/:roomId', async (req, res) => {
+router.get('/:roomId', verifyRoomAccess, async (req, res) => {
   try {
     const items = await Wishlist.find({ roomId: req.params.roomId }).sort({ createdAt: -1 });
     res.json(items);

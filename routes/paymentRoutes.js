@@ -114,9 +114,9 @@ router.post('/verify', async (req, res) => {
 router.post('/redeem-promo', async (req, res) => {
   try {
     const code = String(req.body?.code || '').trim().toUpperCase();
-    const validCode = String(process.env.PROMO_CODE || 'LOVEVERSE100').trim().toUpperCase();
+    const validCode = String(process.env.PROMO_CODE || '').trim().toUpperCase();
 
-    if (!code || code !== validCode) {
+    if (!validCode || !code || code !== validCode) {
       return res.status(400).json({ message: 'Invalid promo code!' });
     }
 

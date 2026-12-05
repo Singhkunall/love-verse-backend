@@ -23,7 +23,8 @@ router.post('/add', async (req, res) => {
 router.put('/toggle/:id', async (req, res) => {
   try {
     const task = await Routine.findById(req.params.id);
-    task.completed = req.body.completed;
+    if (!task) return res.status(404).json({ message: 'Task not found' });
+    task.completed = Boolean(req.body?.completed);
     await task.save();
     res.json(task);
   } catch (err) { res.status(500).json(err); }

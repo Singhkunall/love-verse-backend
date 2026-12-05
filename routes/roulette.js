@@ -56,14 +56,19 @@ router.post('/complete', async (req, res) => {
     const roulette = await Roulette.findOneAndUpdate(
       { roomId },
       { 
-        isCompleted: true, 
-        completedBy: userId,
+        isCompleted: true,
+        completed: true,
+        completedBy: req.userId || userId,
         completedAt: new Date(),
         xpEarned: 50,
         proofImage: proofUrl
       },
       { returnDocument: 'after' }
     ).populate('spunBy', 'name').populate({ path: 'completedBy', select: 'name', strictPopulate: false });
+
+    if (!roulette) {
+      return res.status(404).json({ message: "No active roulette task found for this room." });
+    }
 
     const { io } = require('../server');
     io.to(roomId).emit("task_completed", { 

@@ -263,10 +263,18 @@ exports.updateMood = async (req, res) => {
   }
 };
 
-// --- 5. GET PROFILE (NO CHANGE) ---
+// --- 5. GET PROFILE ---
 exports.getUserProfile = async (req, res) => {
   try {
-    const user = await User.findById(req.params.id).populate('partnerId', 'name email mood avatar');
+    if (String(req.params.id) !== String(req.userId)) {
+      const requester = await User.findById(req.userId).select('partnerId');
+      if (!requester || String(requester.partnerId) !== String(req.params.id)) {
+        return res.status(403).json({ message: "Forbidden" });
+      }
+    }
+    const user = await User.findById(req.params.id)
+      .select('-password -resetOtpHash -resetOtpExpires -fcmToken')
+      .populate('partnerId', 'name email mood avatar');
     if (!user) return res.status(404).json({ message: "User not found" });
     res.json(user);
   } catch (error) { 
@@ -274,17 +282,12 @@ exports.getUserProfile = async (req, res) => {
   }
 };
 
-// --- 6. ADD MEMORY (NO CHANGE) ---
+// --- 6. ADD MEMORY ---
 exports.addMemory = async (req, res) => {
-  const { userId, partnerId, image, caption } = req.body;
+  const { partnerId, image, caption } = req.body;
+  const userId = req.userId;
   try {
     if (!image) return res.status(400).json({ message: "Photo missing!" });
-    
-    console.log("Cloudinary config:", {
-      cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
-      api_key: process.env.CLOUDINARY_API_KEY ? "exists" : "MISSING",
-      api_secret: process.env.CLOUDINARY_API_SECRET ? "exists" : "MISSING",
-    });
 
     const uploadRes = await cloudinary.uploader.upload(image, { folder: 'love_verse_memories' });
     const memory = await Memory.create({ 
@@ -300,12 +303,18 @@ exports.addMemory = async (req, res) => {
   }
 };
 
-// --- 7. GET MEMORIES (NO CHANGE) ---
+// --- 7. GET MEMORIES ---
 exports.getMemories = async (req, res) => {
-  const { userId, partnerId } = req.query;
+  const userId = req.userId;
   try {
+    const me = await User.findById(userId).select('partnerId');
+    const partnerId = me?.partnerId || req.query.partnerId;
     const memories = await Memory.find({ 
-      $or: [{ userId }, { userId: partnerId }, { partnerId: userId }] 
+      $or: [
+        { userId },
+        ...(partnerId ? [{ userId: partnerId, partnerId: userId }, { userId: partnerId }] : []),
+        { partnerId: userId }
+      ] 
     }).sort({ createdAt: -1 });
     res.status(200).json(memories);
   } catch (error) { 
@@ -313,10 +322,15 @@ exports.getMemories = async (req, res) => {
   }
 };
 
-// --- 8. DELETE MEMORY (NO CHANGE) ---
+// --- 8. DELETE MEMORY ---
 exports.deleteMemory = async (req, res) => {
   try {
-    await Memory.findByIdAndDelete(req.params.id);
+    const memory = await Memory.findById(req.params.id);
+    if (!memory) return res.status(404).json({ message: "Memory not found" });
+    if (String(memory.userId) !== String(req.userId) && String(memory.partnerId) !== String(req.userId)) {
+      return res.status(403).json({ message: "Forbidden" });
+    }
+    await memory.deleteOne();
     res.status(200).json({ message: "Memory deleted successfully! 🗑️" });
   } catch (error) { 
     res.status(500).json({ message: "Delete error" }); 
@@ -335,7 +349,7 @@ exports.getChatHistory = async (req, res) => {
 
 // --- 10. UNLINK PARTNER (SAFE DISCONNECT) ---
 exports.unlinkPartner = async (req, res) => {
-  const { userId } = req.body;
+  const userId = req.userId;
   try {
     const { io } = require('../server');
     const me = await User.findById(userId);
@@ -369,9 +383,10 @@ exports.unlinkPartner = async (req, res) => {
 
 // --- 11. SAVE PUSH TOKEN (FCM) ---
 exports.savePushToken = async (req, res) => {
-  const { userId, token } = req.body;
+  const userId = req.userId;
+  const { token } = req.body;
   if (!userId || !token) {
-    return res.status(400).json({ error: "Missing userId or token" });
+    return res.status(400).json({ error: "Missing token" });
   }
   try {
     const updated = await User.findByIdAndUpdate(

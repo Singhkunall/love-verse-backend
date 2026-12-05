@@ -24,6 +24,18 @@ const WishlistSchema = new mongoose.Schema({
     type: Boolean,
     default: false
   },
+  price: {
+    type: Number,
+    default: 0
+  },
+  priority: {
+    type: String,
+    default: 'Normal'
+  },
+  category: {
+    type: String,
+    default: 'General'
+  },
   createdAt: {
     type: Date,
     default: Date.now

@@ -91,12 +91,70 @@ app.use("/api/payment", verifyToken, paymentRoutes);
 const adminRoutes = require("./routes/adminRoutes");
 app.use("/api/admin", verifyToken, adminRoutes);
 
-// --- WATCH TOGETHER STREAM PROXY ROUTE (BYPASSES X-FRAME-OPTIONS) ---
+// --- WATCH TOGETHER STREAM PROXY ROUTE (SSRF + XSS HARDENED) ---
+const escapeHtml = (str = "") =>
+  String(str)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+
+const isSafeExternalUrl = (rawUrl) => {
+  try {
+    const parsed = new URL(String(rawUrl));
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+    const host = parsed.hostname.toLowerCase();
+    if (
+      host === "localhost" ||
+      host === "0.0.0.0" ||
+      host === "::1" ||
+      host.endsWith(".local") ||
+      host.endsWith(".internal") ||
+      /^127\./.test(host) ||
+      /^10\./.test(host) ||
+      /^192\.168\./.test(host) ||
+      /^169\.254\./.test(host) ||
+      /^172\.(1[6-9]|2\d|3[0-1])\./.test(host)
+    ) {
+      return null;
+    }
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+};
+
+const renderStreamFallbackHtml = (safeUrl) => `
+  <!DOCTYPE html>
+  <html>
+  <head>
+    <meta charset="utf-8">
+    <style>
+      body { margin: 0; background: #09051d; color: white; font-family: system-ui, sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; text-align: center; padding: 24px; box-sizing: border-box; }
+      .card { background: rgba(255,255,255,0.05); padding: 32px; border-radius: 24px; border: 1px solid rgba(255,255,255,0.1); max-width: 450px; }
+      .btn { background: #f43f5e; color: white; padding: 14px 28px; text-decoration: none; border-radius: 16px; font-weight: bold; margin-top: 16px; display: inline-block; box-shadow: 0 10px 20px rgba(244,63,94,0.3); }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <h2>🍿 NetMirror Streaming Portal</h2>
+      <p>NetMirror requires direct browser verification. Click below to launch NetMirror or use Love-Verse Screen Share during call!</p>
+      <a href="${escapeHtml(safeUrl)}" target="_blank" rel="noopener noreferrer" class="btn">Launch NetMirror Streamer 🍿</a>
+    </div>
+  </body>
+  </html>
+`;
+
 app.get("/api/stream-proxy", async (req, res) => {
-  const targetUrl = req.query.url || "https://net77.cc/home";
+  const safeUrl = isSafeExternalUrl(req.query.url || "https://net77.cc/home");
+  if (!safeUrl) {
+    return res.status(400).send("Invalid or blocked URL");
+  }
   try {
     const axios = require("axios");
-    const response = await axios.get(targetUrl, {
+    const response = await axios.get(safeUrl, {
+      timeout: 15000,
       headers: {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
         "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
@@ -113,49 +171,11 @@ app.get("/api/stream-proxy", async (req, res) => {
     if (response.status === 200 && typeof response.data === "string" && response.data.length > 100) {
       res.send(response.data);
     } else {
-      res.send(`
-        <!DOCTYPE html>
-        <html>
-        <head>
-          <meta charset="utf-8">
-          <style>
-            body { margin: 0; background: #09051d; color: white; font-family: system-ui, sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; text-align: center; padding: 24px; box-sizing: border-box; }
-            .card { background: rgba(255,255,255,0.05); padding: 32px; border-radius: 24px; border: 1px solid rgba(255,255,255,0.1); max-width: 450px; }
-            .btn { background: #f43f5e; color: white; padding: 14px 28px; text-decoration: none; border-radius: 16px; font-weight: bold; margin-top: 16px; display: inline-block; box-shadow: 0 10px 20px rgba(244,63,94,0.3); }
-          </style>
-        </head>
-        <body>
-          <div class="card">
-            <h2>🍿 NetMirror Streaming Portal</h2>
-            <p>NetMirror requires direct browser verification. Click below to launch NetMirror or use Love-Verse Screen Share during call!</p>
-            <a href="${targetUrl}" target="_blank" class="btn">Launch NetMirror Streamer 🍿</a>
-          </div>
-        </body>
-        </html>
-      `);
+      res.send(renderStreamFallbackHtml(safeUrl));
     }
   } catch (err) {
     res.setHeader("Content-Type", "text/html; charset=utf-8");
-    res.send(`
-      <!DOCTYPE html>
-      <html>
-      <head>
-        <meta charset="utf-8">
-        <style>
-          body { margin: 0; background: #09051d; color: white; font-family: system-ui, sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; text-align: center; padding: 24px; box-sizing: border-box; }
-          .card { background: rgba(255,255,255,0.05); padding: 32px; border-radius: 24px; border: 1px solid rgba(255,255,255,0.1); max-width: 450px; }
-          .btn { background: #f43f5e; color: white; padding: 14px 28px; text-decoration: none; border-radius: 16px; font-weight: bold; margin-top: 16px; display: inline-block; box-shadow: 0 10px 20px rgba(244,63,94,0.3); }
-        </style>
-      </head>
-      <body>
-        <div class="card">
-          <h2>🍿 NetMirror Streaming Portal</h2>
-          <p>NetMirror requires direct browser verification. Click below to launch NetMirror or use Love-Verse Screen Share during call!</p>
-          <a href="${targetUrl}" target="_blank" class="btn">Launch NetMirror Streamer 🍿</a>
-        </div>
-      </body>
-      </html>
-    `);
+    res.send(renderStreamFallbackHtml(safeUrl));
   }
 });
 
@@ -173,7 +193,7 @@ app.get("/api/chat/history/:roomId", verifyToken, verifyRoomAccess, async (req, 
 // Active presence tracker (userId -> Set of socket.id)
 const activeUsers = new Map();
 
-app.get("/api/auth/presence/:userId", (req, res) => {
+app.get("/api/auth/presence/:userId", verifyToken, (req, res) => {
   const targetStr = String(req.params.userId);
   const isOnline = activeUsers.has(targetStr) && activeUsers.get(targetStr).size > 0;
   res.json({ userId: targetStr, isOnline });
@@ -184,11 +204,29 @@ app.get("/", (req, res) => {
 });
 
 io.on("connection", (socket) => {
-  console.log("A user connected:", socket.id);
+  // Guard all socket event handlers from malformed/null payloads crashing the process
+  const origOn = socket.on.bind(socket);
+  socket.on = (event, handler) =>
+    origOn(event, (...args) => {
+      try {
+        const res = handler(...args);
+        if (res && typeof res.catch === "function") {
+          res.catch((err) => console.error(`Socket async error [${event}]:`, err.message));
+        }
+        return res;
+      } catch (err) {
+        console.error(`Socket error [${event}]:`, err.message);
+      }
+    });
 
   socket.on("setup", (userId) => {
     if (!userId) return;
     const uId = String(userId);
+    if (socket.userId && socket.userId !== uId && activeUsers.has(socket.userId)) {
+      const prevSet = activeUsers.get(socket.userId);
+      prevSet.delete(socket.id);
+      if (prevSet.size === 0) activeUsers.delete(socket.userId);
+    }
     socket.userId = uId;
     socket.join(uId);
 
@@ -511,13 +549,12 @@ io.on("connection", (socket) => {
   });
 
   socket.on("update_location", (data) => {
+    if (!data?.roomId) return;
     socket.to(data.roomId).emit("location_updated", data);
   });
 
-  socket.on("disconnect", () => {
-    console.log("User Disconnected", socket.id);
-  });
   socket.on("avatar_updated", (data) => {
+    if (!data?.partnerId) return;
     socket.to(data.partnerId).emit("partner_avatar_updated");
   });
 

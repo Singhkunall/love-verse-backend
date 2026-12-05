@@ -2,11 +2,12 @@ const express = require('express');
 const router = express.Router();
 const Nudge = require('../models/Nudge');
 const User = require('../models/User');
-const { verifyToken, rateLimiter } = require('../middleware/authMiddleware');
+const { verifyToken, verifyRoomAccess, rateLimiter } = require('../middleware/authMiddleware');
 
 const authRateLimit = rateLimiter({ windowMs: 60000, max: 25 });
 const resetRateLimit = rateLimiter({ windowMs: 60000, max: 10 });
 const uploadRateLimit = rateLimiter({ windowMs: 60000, max: 30 });
+const widgetRateLimit = rateLimiter({ windowMs: 60000, max: 30 });
 
 const { 
   googleLogin,
@@ -49,13 +50,13 @@ router.get('/get-memories', verifyToken, getMemories);
 router.delete('/delete-memory/:id', verifyToken, deleteMemory);
 
 // --- 4. Chat History ---
-router.get('/chat/history/:roomId', verifyToken, getChatHistory);
+router.get('/chat/history/:roomId', verifyToken, verifyRoomAccess, getChatHistory);
 
 // --- 5. Nudge (Hugs/Pokes) System ---
 router.post('/send-nudge', verifyToken, async (req, res) => {
   try {
-    const { senderId, receiverId, roomId } = req.body;
-    await Nudge.create({ senderId, receiverId, roomId });
+    const { receiverId, roomId } = req.body;
+    await Nudge.create({ senderId: req.userId, receiverId, roomId });
     res.status(200).json({ message: "Hug sent! ❤️" });
   } catch (error) {
     res.status(500).json({ message: "Nudge fail ho gaya" });
@@ -83,7 +84,7 @@ router.post('/update-avatar', verifyToken, uploadRateLimit, async (req, res) => 
       req.userId,
       { avatar: upload.secure_url },
       { new: true }
-    );
+    ).select('-password -resetOtpHash -resetOtpExpires -fcmToken');
     res.json({ success: true, avatar: upload.secure_url, user });
   } catch (err) {
     res.status(500).json({ message: err.message });
@@ -112,9 +113,10 @@ const { sendPushNotification } = require('../services/pushService');
 // Upload or update widget photo / selfie
 router.post('/widget/upload-snap', verifyToken, uploadRateLimit, async (req, res) => {
   try {
-    const { userId, photo, caption } = req.body;
-    if (!userId || !photo) {
-      return res.status(400).json({ success: false, message: "userId and photo are required" });
+    const userId = req.userId;
+    const { photo, caption } = req.body;
+    if (!photo) {
+      return res.status(400).json({ success: false, message: "photo is required" });
     }
 
     let photoUrl = photo;
@@ -136,6 +138,7 @@ router.post('/widget/upload-snap', verifyToken, uploadRateLimit, async (req, res
       },
       { new: true }
     );
+    if (!user) return res.status(404).json({ success: false, message: "User not found" });
 
     // Calculate days together
     let daysTogether = 1;
@@ -181,7 +184,7 @@ router.post('/widget/upload-snap', verifyToken, uploadRateLimit, async (req, res
 });
 
 // Send 1-tap heartbeat from Home Screen widget
-router.post('/widget/heartbeat', async (req, res) => {
+router.post('/widget/heartbeat', widgetRateLimit, async (req, res) => {
   try {
     const { userId } = req.body;
     if (!userId) {
@@ -223,7 +226,7 @@ router.post('/widget/heartbeat', async (req, res) => {
 });
 
 // Fetch latest widget data for Android Home Screen
-router.get('/widget/data/:userId', async (req, res) => {
+router.get('/widget/data/:userId', widgetRateLimit, async (req, res) => {
   try {
     const user = await User.findById(req.params.userId).populate('partnerId');
     if (!user) return res.status(404).json({ success: false, message: "User not found" });
