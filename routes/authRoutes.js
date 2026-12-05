@@ -5,6 +5,7 @@ const User = require('../models/User');
 const { verifyToken, rateLimiter } = require('../middleware/authMiddleware');
 
 const authRateLimit = rateLimiter({ windowMs: 60000, max: 25 });
+const resetRateLimit = rateLimiter({ windowMs: 60000, max: 10 });
 const uploadRateLimit = rateLimiter({ windowMs: 60000, max: 30 });
 
 const { 
@@ -30,8 +31,8 @@ const {
 router.post('/google-login', authRateLimit, googleLogin);
 router.get('/google-callback', googleCallback);
 router.post('/set-password', verifyToken, setPassword);
-router.post('/forgot-password', authRateLimit, requestPasswordReset);
-router.post('/reset-password', authRateLimit, resetPasswordWithOtp);
+router.post('/forgot-password', resetRateLimit, requestPasswordReset);
+router.post('/reset-password', resetRateLimit, resetPasswordWithOtp);
 router.delete('/delete-account', verifyToken, deleteAccount);
 
 // --- 2. Profile & Connection ---

@@ -44,9 +44,9 @@ exports.googleLogin = async (req, res) => {
       verifiedPicture = payload?.picture || picture;
       isGoogleVerified = true;
     } else if (accessToken) {
-      const axios = require('axios');
       const userInfoRes = await axios.get('https://www.googleapis.com/oauth2/v3/userinfo', {
         headers: { Authorization: `Bearer ${accessToken}` },
+        timeout: 8000,
       });
       const payload = userInfoRes.data;
       if (!payload?.email) {
@@ -58,7 +58,10 @@ exports.googleLogin = async (req, res) => {
       isGoogleVerified = true;
     } else if (email && password) {
       verifiedEmail = String(email).trim().toLowerCase();
-      if (String(password).length < 6) {
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(verifiedEmail)) {
+        return res.status(400).json({ message: "Please enter a valid email address." });
+      }
+      if (req.body?.mode !== 'signin' && String(password).length < 6) {
         return res.status(400).json({ message: "Password must be at least 6 characters." });
       }
     } else {
