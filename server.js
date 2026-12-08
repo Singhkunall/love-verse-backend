@@ -695,7 +695,35 @@ io.on("connection", (socket) => {
   });
 
   socket.on("trigger_quiz_reset", (data) => {
+    if (!data?.roomId) return;
     socket.to(data.roomId).emit("quiz_reset_trigger");
+  });
+
+  // --- TIC-TAC-TOE (LOVE GRID) EVENTS ---
+  socket.on("ttt_move", (data) => {
+    if (!data?.roomId) return;
+    socket.to(data.roomId).emit("ttt_move", data);
+  });
+
+  socket.on("ttt_reset", (data) => {
+    if (!data?.roomId) return;
+    io.to(data.roomId).emit("ttt_reset", { starter: data.starter });
+  });
+
+  // --- WOULD YOU RATHER EVENTS ---
+  socket.on("wyr_pick", (data) => {
+    if (!data?.roomId) return;
+    socket.to(data.roomId).emit("wyr_partner_pick", data);
+  });
+
+  socket.on("wyr_next", (data) => {
+    if (!data?.roomId) return;
+    io.to(data.roomId).emit("wyr_next_round", { nextRound: data.nextRound });
+  });
+
+  socket.on("wyr_reset", (data) => {
+    if (!data?.roomId) return;
+    io.to(data.roomId).emit("wyr_reset_game");
   });
 
   // --- COUPLE BEATS MUSIC EVENTS ---
