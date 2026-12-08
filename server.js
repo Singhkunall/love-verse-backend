@@ -352,7 +352,8 @@ io.on("connection", (socket) => {
   });
 
   socket.on("initiate_reaction_game", (data) => {
-    io.to(data.roomId).emit("start_reaction_game");
+    if (!data?.roomId) return;
+    io.to(data.roomId).emit("start_reaction_game", { delayMs: data.delayMs });
   });
 
   socket.on("send_reaction_score", (data) => {
