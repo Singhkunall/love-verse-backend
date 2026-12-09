@@ -115,7 +115,30 @@ app.get("/", (req, res) => {
   res.send("Love-Verse Server is Flying on Render! ❤️");
 });
 
+const jwt = require("jsonwebtoken");
 const activeCinemaStreams = new Map(); // roomId -> { ...streamData, socketId }
+const JWT_SECRET = process.env.JWT_SECRET || "merapyarsabsepyara123";
+
+// SEC-03: Authenticate Socket.IO connections via JWT when provided
+io.use((socket, next) => {
+  const token = socket.handshake?.auth?.token;
+  if (!token) {
+    return next(new Error("Unauthorized: Missing socket auth token"));
+  }
+  try {
+    const decoded = jwt.verify(String(token), JWT_SECRET);
+    socket.authUserId = String(decoded.id);
+    return next();
+  } catch (err) {
+    return next(new Error("Unauthorized: Invalid socket auth token"));
+  }
+});
+
+const isRoomMember = (socket, roomId) => {
+  if (!roomId || !socket.authUserId) return false;
+  const parts = String(roomId).split("_");
+  return parts.length >= 2 && parts.includes(socket.authUserId);
+};
 
 io.on("connection", (socket) => {
   // Guard all socket event handlers from malformed/null payloads crashing the process
@@ -134,8 +157,8 @@ io.on("connection", (socket) => {
     });
 
   socket.on("setup", (userId) => {
-    if (!userId) return;
-    const uId = String(userId);
+    const uId = socket.authUserId || (userId ? String(userId) : null);
+    if (!uId) return;
     if (socket.userId && socket.userId !== uId && activeUsers.has(socket.userId)) {
       const prevSet = activeUsers.get(socket.userId);
       prevSet.delete(socket.id);
@@ -168,7 +191,7 @@ io.on("connection", (socket) => {
   });
 
   socket.on("join_chat", (roomId) => {
-    if (!roomId) return;
+    if (!isRoomMember(socket, roomId)) return;
     socket.join(roomId);
     console.log(`User joined chat room: ${roomId}`);
     const activeStream = activeCinemaStreams.get(roomId);
@@ -178,6 +201,7 @@ io.on("connection", (socket) => {
   });
 
   socket.on("leave_chat", (roomId) => {
+    if (!roomId) return;
     socket.leave(roomId);
     console.log(`User left chat room: ${roomId}`);
   });
@@ -523,52 +547,35 @@ io.on("connection", (socket) => {
   socket.on("join_ludo", (data) => {
     socket.join(data.roomId);
   });
-  socket.on("register_peer", (data) => {
-    // Store peer ID for this user
-    socket.peerId = data.peerId;
-    socket.userId = data.userId;
-  });
-
-  socket.on("get_peer_id", (data) => {
-    // Find partner's socket and get their peer ID
-    const partnerSocket = [...io.sockets.sockets.values()].find(
-      (s) => s.userId === data.partnerId,
-    );
-
-    if (partnerSocket) {
-      socket.emit("partner_peer_id", { peerId: partnerSocket.peerId });
-    } else {
-      socket.emit("partner_peer_id", { peerId: null });
-    }
-  });
-
-  // 👇 YOUTUBE EVENTS KO ANDAR (UPAR) MOVE KAR DIYA 👇
+  // --- WATCH TOGETHER & CINEMA SIGNALING (SEC-03, SEC-05) ---
   socket.on("change_video", (data) => {
+    if (!isRoomMember(socket, data?.roomId)) return;
     socket.to(data.roomId).emit("video_changed", data);
   });
 
   socket.on("play_video", (data) => {
+    if (!isRoomMember(socket, data?.roomId)) return;
     socket.to(data.roomId).emit("video_played", data);
   });
 
   socket.on("pause_video", (data) => {
-    if (!data?.roomId) return;
+    if (!isRoomMember(socket, data?.roomId)) return;
     socket.to(data.roomId).emit("video_paused", data);
   });
 
   socket.on("seek_video", (data) => {
-    if (!data?.roomId) return;
+    if (!isRoomMember(socket, data?.roomId)) return;
     socket.to(data.roomId).emit("video_seeked", data);
   });
 
   socket.on("start_cinema_stream", (data) => {
-    if (!data?.roomId) return;
+    if (!isRoomMember(socket, data?.roomId)) return;
     activeCinemaStreams.set(data.roomId, { ...data, socketId: socket.id });
     socket.to(data.roomId).emit("cinema_stream_started", data);
   });
 
   socket.on("request_cinema_stream", (data) => {
-    if (!data?.roomId) return;
+    if (!isRoomMember(socket, data?.roomId)) return;
     const activeStream = activeCinemaStreams.get(data.roomId);
     if (activeStream && activeStream.socketId !== socket.id) {
       socket.emit("cinema_stream_started", activeStream);
@@ -577,18 +584,28 @@ io.on("connection", (socket) => {
   });
 
   socket.on("end_cinema_stream", (data) => {
-    if (!data?.roomId) return;
+    if (!isRoomMember(socket, data?.roomId)) return;
     activeCinemaStreams.delete(data.roomId);
     socket.to(data.roomId).emit("cinema_stream_ended", data);
   });
 
   socket.on("send_cinema_reaction", (data) => {
-    socket.to(data.roomId).emit("receive_cinema_reaction", data);
+    if (!isRoomMember(socket, data?.roomId)) return;
+    socket.to(data.roomId).emit("receive_cinema_reaction", {
+      ...data,
+      emoji: typeof data.emoji === "string" ? data.emoji.slice(0, 8) : "❤️",
+    });
   });
 
   socket.on("send_cinema_message", (data) => {
-    if (!data?.roomId) return;
-    socket.to(data.roomId).emit("receive_cinema_message", data);
+    if (!isRoomMember(socket, data?.roomId) || typeof data?.message !== "string") return;
+    const cleanMessage = data.message.trim().slice(0, 1000);
+    if (!cleanMessage) return;
+    socket.to(data.roomId).emit("receive_cinema_message", {
+      ...data,
+      sender: socket.authUserId,
+      message: cleanMessage,
+    });
   });
 
   socket.on('order_placed', (data) => {
