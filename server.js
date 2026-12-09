@@ -115,6 +115,8 @@ app.get("/", (req, res) => {
   res.send("Love-Verse Server is Flying on Render! ❤️");
 });
 
+const activeCinemaStreams = new Map(); // roomId -> { ...streamData, socketId }
+
 io.on("connection", (socket) => {
   // Guard all socket event handlers from malformed/null payloads crashing the process
   const origOn = socket.on.bind(socket);
@@ -166,8 +168,13 @@ io.on("connection", (socket) => {
   });
 
   socket.on("join_chat", (roomId) => {
+    if (!roomId) return;
     socket.join(roomId);
     console.log(`User joined chat room: ${roomId}`);
+    const activeStream = activeCinemaStreams.get(roomId);
+    if (activeStream && activeStream.socketId !== socket.id) {
+      socket.emit("cinema_stream_started", activeStream);
+    }
   });
 
   socket.on("leave_chat", (roomId) => {
@@ -545,22 +552,33 @@ io.on("connection", (socket) => {
   });
 
   socket.on("pause_video", (data) => {
-    socket.to(data.roomId).emit("video_paused");
+    if (!data?.roomId) return;
+    socket.to(data.roomId).emit("video_paused", data);
   });
 
   socket.on("seek_video", (data) => {
+    if (!data?.roomId) return;
     socket.to(data.roomId).emit("video_seeked", data);
   });
 
   socket.on("start_cinema_stream", (data) => {
+    if (!data?.roomId) return;
+    activeCinemaStreams.set(data.roomId, { ...data, socketId: socket.id });
     socket.to(data.roomId).emit("cinema_stream_started", data);
   });
 
   socket.on("request_cinema_stream", (data) => {
+    if (!data?.roomId) return;
+    const activeStream = activeCinemaStreams.get(data.roomId);
+    if (activeStream && activeStream.socketId !== socket.id) {
+      socket.emit("cinema_stream_started", activeStream);
+    }
     socket.to(data.roomId).emit("cinema_stream_requested", data);
   });
 
   socket.on("end_cinema_stream", (data) => {
+    if (!data?.roomId) return;
+    activeCinemaStreams.delete(data.roomId);
     socket.to(data.roomId).emit("cinema_stream_ended", data);
   });
 
@@ -707,6 +725,12 @@ io.on("connection", (socket) => {
 
   socket.on("disconnect", () => {
     console.log("A user disconnected:", socket.id);
+    for (const [roomId, streamInfo] of activeCinemaStreams.entries()) {
+      if (streamInfo.socketId === socket.id) {
+        activeCinemaStreams.delete(roomId);
+        io.to(roomId).emit("cinema_stream_ended", { roomId });
+      }
+    }
     if (socket.userId && activeUsers.has(socket.userId)) {
       const userSockets = activeUsers.get(socket.userId);
       userSockets.delete(socket.id);
