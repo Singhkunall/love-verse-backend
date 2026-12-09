@@ -581,6 +581,11 @@ io.on("connection", (socket) => {
     });
   });
 
+  socket.on('wishlist_updated', (data) => {
+    if (!data?.roomId) return;
+    socket.to(data.roomId).emit('wishlist_updated');
+  });
+
   // --- COUPLE QUIZ EVENTS ---
   socket.on("send_quiz_answer", (data) => {
     socket.to(data.roomId).emit("partner_quiz_answer", {

@@ -18,7 +18,7 @@ const WishlistSchema = new mongoose.Schema({
   },
   link: {
     type: String,
-    required: true
+    default: ''
   },
   isOrdered: {
     type: Boolean,
