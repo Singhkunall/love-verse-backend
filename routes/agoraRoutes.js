@@ -1,11 +1,23 @@
 const express = require('express');
 const router = express.Router();
 
+const CHANNEL_NAME_REGEX = /^(?:watch_voice_)?[A-Za-z0-9-]+_[A-Za-z0-9-]+$/;
+
 router.post('/token', async (req, res) => {
   try {
     const { channelName, uid } = req.body || {};
-    if (!channelName || typeof channelName !== 'string') {
-      return res.status(400).json({ success: false, error: 'channelName is required' });
+    if (!channelName || typeof channelName !== 'string' || !CHANNEL_NAME_REGEX.test(channelName)) {
+      return res.status(400).json({ success: false, error: 'Valid channelName is required' });
+    }
+
+    const isIntNumber = typeof uid === 'number' && Number.isInteger(uid);
+    const isIntString = typeof uid === 'string' && /^\d+$/.test(uid);
+    if (!isIntNumber && !isIntString) {
+      return res.status(400).json({ success: false, error: 'Valid uid (integer 0 to 2999999) is required' });
+    }
+    const numericUid = Number(uid);
+    if (!Number.isInteger(numericUid) || numericUid < 0 || numericUid >= 3000000) {
+      return res.status(400).json({ success: false, error: 'Valid uid (integer 0 to 2999999) is required' });
     }
 
     // SEC-01: Verify authenticated user belongs to the target couple room
@@ -31,7 +43,6 @@ router.post('/token', async (req, res) => {
       const role = RtcRole.PUBLISHER;
       // agora-token v2 expects duration in seconds (not an absolute epoch timestamp)
       const expirationTimeInSeconds = 3600;
-      const numericUid = typeof uid === 'number' ? uid : (parseInt(uid, 10) || 0);
 
       const token = RtcTokenBuilder.buildTokenWithUid(
         appId, appCertificate, channelName, numericUid, role, expirationTimeInSeconds, expirationTimeInSeconds
