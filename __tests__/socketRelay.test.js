@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import jwt from 'jsonwebtoken';
 import { io as Client } from 'socket.io-client';
 import serverMod from '../server';
@@ -114,5 +114,21 @@ describe('Socket.IO Watch Together relay', () => {
     clientC.off('receive_cinema_message', onMsg);
 
     expect(leaked).toEqual([]);
+  });
+
+  it('logs send_call_signal missing recipientId without printing personal payload fields', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    clientA.emit('send_call_signal', { type: 'video', senderName: 'PrivateName', secretNote: 'sensitive' });
+    await new Promise((r) => setTimeout(r, 80));
+
+    expect(warnSpy).toHaveBeenCalledWith(
+      'send_call_signal: Missing recipientId',
+      { type: 'video', hasRoomId: false }
+    );
+    const loggedText = JSON.stringify(warnSpy.mock.calls);
+    expect(loggedText).not.toContain('PrivateName');
+    expect(loggedText).not.toContain('sensitive');
+    warnSpy.mockRestore();
   });
 });

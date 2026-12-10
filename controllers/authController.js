@@ -93,7 +93,7 @@ exports.googleLogin = async (req, res) => {
           avatar: verifiedPicture,
           role: "partner1"
         });
-        console.log("🆕 Naya User ban gaya:", verifiedEmail);
+        console.log("🆕 Naya User ban gaya:", String(user._id));
       }
     } else if (!user) {
       user = await User.create({
@@ -102,7 +102,7 @@ exports.googleLogin = async (req, res) => {
         avatar: verifiedPicture,
         role: "partner1"
       });
-      console.log("🆕 Naya Google User ban gaya:", verifiedEmail);
+      console.log("🆕 Naya Google User ban gaya:", String(user._id));
     }
 
     res.status(200).json({
