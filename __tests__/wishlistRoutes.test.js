@@ -7,13 +7,14 @@ const Wishlist = require('../models/Wishlist');
 
 // Stub Razorpay before loading wishlistRoutes (CommonJS require)
 const ordersCreateMock = vi.fn();
+const ordersFetchMock = vi.fn();
 const razorpayModulePath = require.resolve('razorpay');
 require.cache[razorpayModulePath] = {
   id: razorpayModulePath,
   filename: razorpayModulePath,
   loaded: true,
   exports: function MockRazorpay() {
-    this.orders = { create: ordersCreateMock };
+    this.orders = { create: ordersCreateMock, fetch: ordersFetchMock };
   },
 };
 
@@ -47,6 +48,7 @@ describe('wishlistRoutes', () => {
     delete process.env.RAZORPAY_KEY_ID;
     delete process.env.RAZORPAY_KEY_SECRET;
     ordersCreateMock.mockReset();
+    ordersFetchMock.mockReset();
     vi.restoreAllMocks();
   });
 
@@ -215,6 +217,50 @@ describe('wishlistRoutes', () => {
       expect(res.status).toBe(500);
       expect(res.body).toEqual({ error: 'Razorpay order failed' });
     });
+
+    it('returns 404 when checkout itemId does not exist', async () => {
+      process.env.RAZORPAY_KEY_ID = 'rzp_test_id';
+      process.env.RAZORPAY_KEY_SECRET = 'rzp_test_secret';
+      vi.spyOn(Wishlist, 'findById').mockResolvedValue(null);
+
+      const res = await request(createTestApp('userA')).post('/checkout').send({ itemId: 'missing_1', amount: 100 });
+
+      expect(res.status).toBe(404);
+      expect(ordersCreateMock).not.toHaveBeenCalled();
+    });
+
+    it('returns 403 when checkout itemId belongs to another room', async () => {
+      process.env.RAZORPAY_KEY_ID = 'rzp_test_id';
+      process.env.RAZORPAY_KEY_SECRET = 'rzp_test_secret';
+      vi.spyOn(Wishlist, 'findById').mockResolvedValue({ _id: 'other_1', roomId: 'other1_other2', price: 500 });
+
+      const res = await request(createTestApp('userA')).post('/checkout').send({ itemId: 'other_1', amount: 500 });
+
+      expect(res.status).toBe(403);
+      expect(ordersCreateMock).not.toHaveBeenCalled();
+    });
+
+    it('uses server item.price and attaches itemId and roomId in Razorpay order notes', async () => {
+      process.env.RAZORPAY_KEY_ID = 'rzp_test_id';
+      process.env.RAZORPAY_KEY_SECRET = 'rzp_test_secret';
+      vi.spyOn(Wishlist, 'findById').mockResolvedValue({ _id: 'item_1', roomId: 'userA_userB', price: 1500 });
+      ordersCreateMock.mockResolvedValue({ id: 'order_bound', amount: 150000, currency: 'INR' });
+
+      const res = await request(createTestApp('userA')).post('/checkout').send({ itemId: 'item_1', amount: 1 });
+
+      expect(res.status).toBe(200);
+      expect(ordersCreateMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          amount: 150000,
+          currency: 'INR',
+          notes: expect.objectContaining({
+            itemId: 'item_1',
+            roomId: 'userA_userB',
+            userId: 'userA',
+          }),
+        })
+      );
+    });
   });
 
   describe('POST /verify', () => {
@@ -240,9 +286,9 @@ describe('wishlistRoutes', () => {
       expect(res.body).toEqual({ error: 'Missing Razorpay payment verification fields' });
     });
 
-    it('returns 400 and does not call findByIdAndUpdate when signature is invalid (same length)', async () => {
+    it('returns 400 and does not call findOneAndUpdate when signature is invalid (same length)', async () => {
       process.env.RAZORPAY_KEY_SECRET = 'rzp_test_secret';
-      const updateSpy = vi.spyOn(Wishlist, 'findByIdAndUpdate').mockResolvedValue({});
+      const updateSpy = vi.spyOn(Wishlist, 'findOneAndUpdate').mockResolvedValue({});
       const validSig = signRazorpay('ord_1', 'pay_1', 'rzp_test_secret');
       const wrongSameLenSig = `${validSig[0] === 'a' ? 'b' : 'a'}${validSig.slice(1)}`;
 
@@ -260,7 +306,7 @@ describe('wishlistRoutes', () => {
 
     it('returns 400 (not 500) when signature has a different length than expected', async () => {
       process.env.RAZORPAY_KEY_SECRET = 'rzp_test_secret';
-      const updateSpy = vi.spyOn(Wishlist, 'findByIdAndUpdate').mockResolvedValue({});
+      const updateSpy = vi.spyOn(Wishlist, 'findOneAndUpdate').mockResolvedValue({});
 
       const res = await request(createTestApp()).post('/verify').send({
         itemId: 'item_1',
@@ -274,10 +320,22 @@ describe('wishlistRoutes', () => {
       expect(updateSpy).not.toHaveBeenCalled();
     });
 
-    it('returns 200 and marks item isOrdered true when signature is valid for own room item', async () => {
+    it('returns 200 and marks item isOrdered true when signature and order match for own room item', async () => {
+      process.env.RAZORPAY_KEY_ID = 'rzp_test_id';
       process.env.RAZORPAY_KEY_SECRET = 'rzp_test_secret';
+      vi.spyOn(Wishlist, 'findById').mockResolvedValue({
+        _id: 'item_1',
+        roomId: 'userA_userB',
+        price: 500,
+        isOrdered: false,
+      });
+      ordersFetchMock.mockResolvedValue({
+        id: 'ord_1',
+        amount: 50000,
+        notes: { itemId: 'item_1', roomId: 'userA_userB' },
+      });
       const updateSpy = vi
-        .spyOn(Wishlist, 'findByIdAndUpdate')
+        .spyOn(Wishlist, 'findOneAndUpdate')
         .mockResolvedValue({ _id: 'item_1', roomId: 'userA_userB', price: 500, isOrdered: true });
       const sig = signRazorpay('ord_1', 'pay_1', 'rzp_test_secret');
 
@@ -290,12 +348,42 @@ describe('wishlistRoutes', () => {
 
       expect(res.status).toBe(200);
       expect(res.body).toEqual({ success: true, message: 'Marked as ordered!' });
-      expect(updateSpy).toHaveBeenCalledWith('item_1', { isOrdered: true });
+      expect(ordersFetchMock).toHaveBeenCalledWith('ord_1');
+      expect(updateSpy).toHaveBeenCalledWith(
+        { _id: 'item_1', isOrdered: { $ne: true } },
+        { isOrdered: true }
+      );
+    });
+
+    it('returns 200 when signature is valid and no itemId is provided', async () => {
+      process.env.RAZORPAY_KEY_SECRET = 'rzp_test_secret';
+      const sig = signRazorpay('ord_1', 'pay_1', 'rzp_test_secret');
+
+      const res = await request(createTestApp('userA')).post('/verify').send({
+        razorpay_order_id: 'ord_1',
+        razorpay_payment_id: 'pay_1',
+        razorpay_signature: sig,
+      });
+
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({ success: true, message: 'Payment verified!' });
     });
 
     it('returns 500 when database update fails during verification', async () => {
+      process.env.RAZORPAY_KEY_ID = 'rzp_test_id';
       process.env.RAZORPAY_KEY_SECRET = 'rzp_test_secret';
-      vi.spyOn(Wishlist, 'findByIdAndUpdate').mockRejectedValue(new Error('DB write error'));
+      vi.spyOn(Wishlist, 'findById').mockResolvedValue({
+        _id: 'item_1',
+        roomId: 'userA_userB',
+        price: 500,
+        isOrdered: false,
+      });
+      ordersFetchMock.mockResolvedValue({
+        id: 'ord_1',
+        amount: 50000,
+        notes: { itemId: 'item_1' },
+      });
+      vi.spyOn(Wishlist, 'findOneAndUpdate').mockRejectedValue(new Error('DB write error'));
       const sig = signRazorpay('ord_1', 'pay_1', 'rzp_test_secret');
 
       const res = await request(createTestApp('userA')).post('/verify').send({
@@ -309,15 +397,32 @@ describe('wishlistRoutes', () => {
       expect(res.body).toEqual({ error: 'Update fail ho gaya' });
     });
 
-    // known bug: /verify marks any item ordered without checking it belongs to the user's room or that the paid amount matches the item price
-    it.fails('rejects verifying an item that belongs to another user room', async () => {
+    it('returns 404 when verifying a missing wishlist item', async () => {
+      process.env.RAZORPAY_KEY_SECRET = 'rzp_test_secret';
+      vi.spyOn(Wishlist, 'findById').mockResolvedValue(null);
+      const sig = signRazorpay('ord_1', 'pay_1', 'rzp_test_secret');
+
+      const res = await request(createTestApp('userA')).post('/verify').send({
+        itemId: 'missing_item',
+        razorpay_order_id: 'ord_1',
+        razorpay_payment_id: 'pay_1',
+        razorpay_signature: sig,
+      });
+
+      expect(res.status).toBe(404);
+      expect(ordersFetchMock).not.toHaveBeenCalled();
+    });
+
+    it('rejects verifying an item that belongs to another user room', async () => {
+      process.env.RAZORPAY_KEY_ID = 'rzp_test_id';
       process.env.RAZORPAY_KEY_SECRET = 'rzp_test_secret';
       vi.spyOn(Wishlist, 'findById').mockResolvedValue({
         _id: 'other_item',
         roomId: 'other1_other2',
         price: 500,
+        isOrdered: false,
       });
-      const updateSpy = vi.spyOn(Wishlist, 'findByIdAndUpdate').mockResolvedValue({});
+      const updateSpy = vi.spyOn(Wishlist, 'findOneAndUpdate').mockResolvedValue({});
       const sig = signRazorpay('ord_1', 'pay_1', 'rzp_test_secret');
 
       const res = await request(createTestApp('userA')).post('/verify').send({
@@ -329,28 +434,89 @@ describe('wishlistRoutes', () => {
 
       expect(res.status).toBe(403);
       expect(updateSpy).not.toHaveBeenCalled();
+      expect(ordersFetchMock).not.toHaveBeenCalled();
     });
 
-    // known bug: /verify marks any item ordered without checking it belongs to the user's room or that the paid amount matches the item price
-    it.fails('rejects verifying when paid amount does not match the item price', async () => {
+    it('rejects verifying when Razorpay order belongs to a different item', async () => {
+      process.env.RAZORPAY_KEY_ID = 'rzp_test_id';
       process.env.RAZORPAY_KEY_SECRET = 'rzp_test_secret';
       vi.spyOn(Wishlist, 'findById').mockResolvedValue({
         _id: 'item_1',
         roomId: 'userA_userB',
-        price: 5000,
+        price: 500,
+        isOrdered: false,
       });
-      const updateSpy = vi.spyOn(Wishlist, 'findByIdAndUpdate').mockResolvedValue({});
+      ordersFetchMock.mockResolvedValue({
+        id: 'ord_1',
+        amount: 50000,
+        notes: { itemId: 'different_item_2' },
+      });
+      const updateSpy = vi.spyOn(Wishlist, 'findOneAndUpdate').mockResolvedValue({});
       const sig = signRazorpay('ord_1', 'pay_1', 'rzp_test_secret');
 
       const res = await request(createTestApp('userA')).post('/verify').send({
         itemId: 'item_1',
-        paidAmount: 1,
         razorpay_order_id: 'ord_1',
         razorpay_payment_id: 'pay_1',
         razorpay_signature: sig,
       });
 
       expect(res.status).toBe(400);
+      expect(res.body).toEqual({ error: 'Order does not belong to this item' });
+      expect(updateSpy).not.toHaveBeenCalled();
+    });
+
+    it('rejects verifying when paid amount does not match the item price', async () => {
+      process.env.RAZORPAY_KEY_ID = 'rzp_test_id';
+      process.env.RAZORPAY_KEY_SECRET = 'rzp_test_secret';
+      vi.spyOn(Wishlist, 'findById').mockResolvedValue({
+        _id: 'item_1',
+        roomId: 'userA_userB',
+        price: 5000,
+        isOrdered: false,
+      });
+      ordersFetchMock.mockResolvedValue({
+        id: 'ord_1',
+        amount: 100,
+        notes: { itemId: 'item_1' },
+      });
+      const updateSpy = vi.spyOn(Wishlist, 'findOneAndUpdate').mockResolvedValue({});
+      const sig = signRazorpay('ord_1', 'pay_1', 'rzp_test_secret');
+
+      const res = await request(createTestApp('userA')).post('/verify').send({
+        itemId: 'item_1',
+        razorpay_order_id: 'ord_1',
+        razorpay_payment_id: 'pay_1',
+        razorpay_signature: sig,
+      });
+
+      expect(res.status).toBe(400);
+      expect(res.body).toEqual({ error: 'Payment amount does not match item price' });
+      expect(updateSpy).not.toHaveBeenCalled();
+    });
+
+    it('rejects replaying /verify on an already ordered item', async () => {
+      process.env.RAZORPAY_KEY_ID = 'rzp_test_id';
+      process.env.RAZORPAY_KEY_SECRET = 'rzp_test_secret';
+      vi.spyOn(Wishlist, 'findById').mockResolvedValue({
+        _id: 'item_1',
+        roomId: 'userA_userB',
+        price: 500,
+        isOrdered: true,
+      });
+      const updateSpy = vi.spyOn(Wishlist, 'findOneAndUpdate').mockResolvedValue({});
+      const sig = signRazorpay('ord_1', 'pay_1', 'rzp_test_secret');
+
+      const res = await request(createTestApp('userA')).post('/verify').send({
+        itemId: 'item_1',
+        razorpay_order_id: 'ord_1',
+        razorpay_payment_id: 'pay_1',
+        razorpay_signature: sig,
+      });
+
+      expect(res.status).toBe(400);
+      expect(res.body).toEqual({ error: 'Item is already ordered' });
+      expect(ordersFetchMock).not.toHaveBeenCalled();
       expect(updateSpy).not.toHaveBeenCalled();
     });
   });
@@ -424,8 +590,7 @@ describe('wishlistRoutes', () => {
       expect(res.body).toEqual({ error: 'Item add nahi ho paya' });
     });
 
-    // known bug: POST /add has no room membership check
-    it.fails('rejects adding an item to a room the user does not belong to', async () => {
+    it('rejects adding an item to a room the user does not belong to', async () => {
       const saveSpy = vi.spyOn(Wishlist.prototype, 'save').mockResolvedValue(undefined);
 
       const res = await request(createTestApp('outsider')).post('/add').send({
@@ -442,6 +607,7 @@ describe('wishlistRoutes', () => {
 
   describe('DELETE /delete/:id', () => {
     it('deletes item owned by the user room and returns 200', async () => {
+      vi.spyOn(Wishlist, 'findById').mockResolvedValue({ _id: 'item_1', roomId: 'userA_userB' });
       const delSpy = vi
         .spyOn(Wishlist, 'findByIdAndDelete')
         .mockResolvedValue({ _id: 'item_1', roomId: 'userA_userB' });
@@ -453,7 +619,18 @@ describe('wishlistRoutes', () => {
       expect(res.body).toEqual({ message: 'Item uda diya gaya!' });
     });
 
+    it('returns 404 when deleting a missing wishlist item', async () => {
+      vi.spyOn(Wishlist, 'findById').mockResolvedValue(null);
+      const delSpy = vi.spyOn(Wishlist, 'findByIdAndDelete');
+
+      const res = await request(createTestApp('userA')).delete('/delete/missing_1');
+
+      expect(res.status).toBe(404);
+      expect(delSpy).not.toHaveBeenCalled();
+    });
+
     it('returns 500 when deleting wishlist item fails', async () => {
+      vi.spyOn(Wishlist, 'findById').mockResolvedValue({ _id: 'item_1', roomId: 'userA_userB' });
       vi.spyOn(Wishlist, 'findByIdAndDelete').mockRejectedValue(new Error('DB delete error'));
 
       const res = await request(createTestApp('userA')).delete('/delete/item_1');
@@ -462,8 +639,7 @@ describe('wishlistRoutes', () => {
       expect(res.body).toEqual({ error: 'Delete fail ho gaya' });
     });
 
-    // known bug: DELETE /delete/:id has no ownership check
-    it.fails('rejects deleting an item owned by another room', async () => {
+    it('rejects deleting an item owned by another room', async () => {
       vi.spyOn(Wishlist, 'findById').mockResolvedValue({
         _id: 'other_item',
         roomId: 'other1_other2',

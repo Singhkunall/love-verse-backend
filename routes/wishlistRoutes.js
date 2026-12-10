@@ -14,6 +14,12 @@ const getRazorpayClient = () => {
   return new Razorpay({ key_id: keyId, key_secret: keySecret });
 };
 
+const isRoomMember = (userId, roomId) => {
+  if (!roomId || !userId) return false;
+  const parts = String(roomId).split('_');
+  return parts.length >= 2 && parts.includes(String(userId));
+};
+
 // --- 1. HD MULTI-SOURCE SEARCH ---
 router.get('/search-products', async (req, res) => {
   const { q } = req.query;
@@ -77,7 +83,26 @@ router.post('/checkout', async (req, res) => {
     if (!razorpay) {
       return res.status(503).json({ error: "Payment gateway is not configured" });
     }
-    const amount = Number(req.body?.amount);
+
+    const { itemId } = req.body || {};
+    let amount = Number(req.body?.amount);
+    const notes = { userId: String(req.userId || '') };
+
+    if (itemId) {
+      const item = await Wishlist.findById(itemId);
+      if (!item) {
+        return res.status(404).json({ error: "Wishlist item not found" });
+      }
+      if (!isRoomMember(req.userId, item.roomId)) {
+        return res.status(403).json({ message: "Forbidden: You do not have access to this room" });
+      }
+      if (Number(item.price) > 0) {
+        amount = Number(item.price);
+      }
+      notes.itemId = String(item._id);
+      notes.roomId = String(item.roomId);
+    }
+
     if (!Number.isFinite(amount) || amount <= 0) {
       return res.status(400).json({ error: "Valid amount is required" });
     }
@@ -85,6 +110,7 @@ router.post('/checkout', async (req, res) => {
       amount: Math.round(amount * 100), // Paise mein
       currency: "INR",
       receipt: `rcpt_${Date.now()}`,
+      notes,
     };
     const order = await razorpay.orders.create(options);
     res.json({ success: true, order });
@@ -117,7 +143,35 @@ router.post('/verify', async (req, res) => {
     }
 
     if (itemId) {
-      await Wishlist.findByIdAndUpdate(itemId, { isOrdered: true });
+      const item = await Wishlist.findById(itemId);
+      if (!item) {
+        return res.status(404).json({ error: "Wishlist item not found" });
+      }
+      if (!isRoomMember(req.userId, item.roomId)) {
+        return res.status(403).json({ message: "Forbidden: You do not have access to this room" });
+      }
+      if (item.isOrdered) {
+        return res.status(400).json({ error: "Item is already ordered" });
+      }
+
+      const razorpay = getRazorpayClient();
+      if (!razorpay) {
+        return res.status(503).json({ error: "Payment gateway is not configured" });
+      }
+      const order = await razorpay.orders.fetch(razorpay_order_id);
+      if (!order || String(order.notes?.itemId || '') !== String(item._id)) {
+        return res.status(400).json({ error: "Order does not belong to this item" });
+      }
+
+      const expectedPaise = Math.round(Number(item.price) * 100);
+      if (expectedPaise > 0 && Number(order.amount) !== expectedPaise) {
+        return res.status(400).json({ error: "Payment amount does not match item price" });
+      }
+
+      await Wishlist.findOneAndUpdate(
+        { _id: itemId, isOrdered: { $ne: true } },
+        { isOrdered: true }
+      );
       return res.json({ success: true, message: "Marked as ordered!" });
     }
 
@@ -136,7 +190,7 @@ router.get('/:roomId', verifyRoomAccess, async (req, res) => {
   }
 });
 
-router.post('/add', async (req, res) => {
+router.post('/add', verifyRoomAccess, async (req, res) => {
   try {
     const { roomId, addedBy, title, link, imageUrl, price, priority, category, platform } = req.body;
     const newItem = new Wishlist({ 
@@ -153,6 +207,13 @@ router.post('/add', async (req, res) => {
 
 router.delete('/delete/:id', async (req, res) => {
   try {
+    const item = await Wishlist.findById(req.params.id);
+    if (!item) {
+      return res.status(404).json({ error: "Wishlist item not found" });
+    }
+    if (!isRoomMember(req.userId, item.roomId)) {
+      return res.status(403).json({ message: "Forbidden: You do not have access to this room" });
+    }
     await Wishlist.findByIdAndDelete(req.params.id);
     res.json({ message: "Item uda diya gaya!" });
   } catch (err) {
