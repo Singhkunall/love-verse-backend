@@ -379,7 +379,10 @@ io.on("connection", (socket) => {
       recipientId = parts.find(id => id && String(id) !== String(data.from || data.callerId));
     }
     if (!recipientId) {
-      console.warn("send_call_signal: Missing recipientId, data was:", data);
+      console.warn("send_call_signal: Missing recipientId", {
+        type: data.type || null,
+        hasRoomId: Boolean(data.roomId)
+      });
       return;
     }
 
