@@ -12,7 +12,9 @@ const { sendPushNotification } = require("./services/pushService");
 const { verifyToken, verifyRoomAccess, rateLimiter, securityHeaders } = require("./middleware/authMiddleware");
 
 dotenv.config();
-connectDB();
+if (require.main === module) {
+  connectDB();
+}
 
 const app = express();
 app.use(securityHeaders);
@@ -766,8 +768,10 @@ io.on("connection", (socket) => {
 }); 
 
 const PORT = process.env.PORT || 8000;
-server.listen(PORT, () => {
-  console.log(`🚀 Server started on port ${PORT}`);
-});
+if (require.main === module) {
+  server.listen(PORT, () => {
+    console.log(`🚀 Server started on port ${PORT}`);
+  });
+}
 
-module.exports = { io };
+module.exports = { app, server, io };
