@@ -6,7 +6,9 @@ const cors = require("cors");
 const connectDB = require("./config/db");
 const authRoutes = require("./routes/authRoutes");
 // --- FIX: '../' ko hata kar './' kiya kyunki server.js aur models same level par hain ---
+const mongoose = require("mongoose");
 const Message = require("./models/Message");
+const User = require("./models/User");
 const eventRoutes = require("./routes/event.routes");
 const { sendPushNotification } = require("./services/pushService");
 const { verifyToken, verifyRoomAccess, rateLimiter, securityHeaders } = require("./middleware/authMiddleware");
@@ -122,7 +124,7 @@ const activeCinemaStreams = new Map(); // roomId -> { ...streamData, socketId }
 const JWT_SECRET = process.env.JWT_SECRET || "merapyarsabsepyara123";
 
 // SEC-03: Authenticate Socket.IO connections via JWT when provided
-io.use((socket, next) => {
+io.use(async (socket, next) => {
   const token = socket.handshake?.auth?.token;
   if (!token) {
     return next(new Error("Unauthorized: Missing socket auth token"));
@@ -130,11 +132,47 @@ io.use((socket, next) => {
   try {
     const decoded = jwt.verify(String(token), JWT_SECRET);
     socket.authUserId = String(decoded.id);
+    let resolvedName =
+      typeof decoded.name === "string" && decoded.name.trim() ? decoded.name.trim() : null;
+    if (
+      !resolvedName &&
+      mongoose.connection.readyState === 1 &&
+      mongoose.Types.ObjectId.isValid(socket.authUserId)
+    ) {
+      try {
+        const userDoc = await User.findById(socket.authUserId).select("name").lean();
+        if (userDoc?.name) {
+          resolvedName = String(userDoc.name);
+        }
+      } catch {
+        // Fall back to default name if lookup fails
+      }
+    }
+    socket.authUserName = resolvedName || "Partner";
     return next();
   } catch (err) {
     return next(new Error("Unauthorized: Invalid socket auth token"));
   }
 });
+
+const CINEMA_RATE_WINDOW_MS = 10000;
+const CINEMA_RATE_MAX_EVENTS = 20;
+
+const isCinemaRateLimited = (socket) => {
+  const now = Date.now();
+  const cutoff = now - CINEMA_RATE_WINDOW_MS;
+  if (!Array.isArray(socket._cinemaRateHits)) {
+    socket._cinemaRateHits = [];
+  }
+  const recent = socket._cinemaRateHits.filter((ts) => ts > cutoff);
+  if (recent.length >= CINEMA_RATE_MAX_EVENTS) {
+    socket._cinemaRateHits = recent;
+    return true;
+  }
+  recent.push(now);
+  socket._cinemaRateHits = recent;
+  return false;
+};
 
 const isRoomMember = (socket, roomId) => {
   if (!roomId || !socket.authUserId) return false;
@@ -596,19 +634,23 @@ io.on("connection", (socket) => {
 
   socket.on("send_cinema_reaction", (data) => {
     if (!isRoomMember(socket, data?.roomId)) return;
+    if (isCinemaRateLimited(socket)) return;
     socket.to(data.roomId).emit("receive_cinema_reaction", {
       ...data,
+      senderName: socket.authUserName,
       emoji: typeof data.emoji === "string" ? data.emoji.slice(0, 8) : "❤️",
     });
   });
 
   socket.on("send_cinema_message", (data) => {
     if (!isRoomMember(socket, data?.roomId) || typeof data?.message !== "string") return;
+    if (isCinemaRateLimited(socket)) return;
     const cleanMessage = data.message.trim().slice(0, 1000);
     if (!cleanMessage) return;
     socket.to(data.roomId).emit("receive_cinema_message", {
       ...data,
       sender: socket.authUserId,
+      senderName: socket.authUserName,
       message: cleanMessage,
     });
   });

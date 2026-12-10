@@ -7,15 +7,16 @@ const { server, io } = serverMod;
 const ROOM_AB = 'userA_userB';
 const ROOM_OTHER = 'outsider_other';
 
-function makeToken(id) {
+function makeToken(id, name) {
   const secret = process.env.JWT_SECRET || 'merapyarsabsepyara123';
-  return jwt.sign({ id }, secret, { expiresIn: '1h' });
+  const payload = name ? { id, name } : { id };
+  return jwt.sign(payload, secret, { expiresIn: '1h' });
 }
 
-function connectClient(port, userId) {
+function connectClient(port, userId, name) {
   return new Promise((resolve, reject) => {
     const client = Client(`http://127.0.0.1:${port}`, {
-      auth: { token: makeToken(userId) },
+      auth: { token: makeToken(userId, name) },
       transports: ['websocket'],
       forceNew: true,
     });
@@ -130,5 +131,66 @@ describe('Socket.IO Watch Together relay', () => {
     expect(loggedText).not.toContain('PrivateName');
     expect(loggedText).not.toContain('sensitive');
     warnSpy.mockRestore();
+  });
+
+  it('overwrites client-supplied senderName on send_cinema_message and send_cinema_reaction', async () => {
+    const namedClient = await connectClient(port, 'userA', 'RealAlice');
+    namedClient.emit('join_chat', ROOM_AB);
+    await new Promise((r) => setTimeout(r, 80));
+
+    const msgPromise = new Promise((resolve) => {
+      clientB.once('receive_cinema_message', resolve);
+    });
+    namedClient.emit('send_cinema_message', {
+      roomId: ROOM_AB,
+      message: 'hello',
+      senderName: 'SpoofedBob',
+    });
+    const receivedMsg = await msgPromise;
+    expect(receivedMsg.sender).toBe('userA');
+    expect(receivedMsg.senderName).toBe('RealAlice');
+    expect(receivedMsg.message).toBe('hello');
+
+    const reactPromise = new Promise((resolve) => {
+      clientB.once('receive_cinema_reaction', resolve);
+    });
+    namedClient.emit('send_cinema_reaction', {
+      roomId: ROOM_AB,
+      emoji: '🔥',
+      senderName: 'SpoofedBob',
+    });
+    const receivedReact = await reactPromise;
+    expect(receivedReact.senderName).toBe('RealAlice');
+    expect(receivedReact.emoji).toBe('🔥');
+
+    namedClient.disconnect();
+  });
+
+  it('rate-limits send_cinema_message and send_cinema_reaction per socket without disconnecting', async () => {
+    const rateClient = await connectClient(port, 'userA', 'RateTester');
+    rateClient.emit('join_chat', ROOM_AB);
+    await new Promise((r) => setTimeout(r, 80));
+
+    const received = [];
+    const onMsg = (d) => received.push(['msg', d]);
+    const onReact = (d) => received.push(['react', d]);
+    clientB.on('receive_cinema_message', onMsg);
+    clientB.on('receive_cinema_reaction', onReact);
+
+    for (let i = 0; i < 15; i += 1) {
+      rateClient.emit('send_cinema_message', { roomId: ROOM_AB, message: `m-${i}`, senderName: 'Spoof' });
+    }
+    for (let i = 0; i < 10; i += 1) {
+      rateClient.emit('send_cinema_reaction', { roomId: ROOM_AB, emoji: '❤️', senderName: 'Spoof' });
+    }
+
+    await new Promise((r) => setTimeout(r, 200));
+
+    clientB.off('receive_cinema_message', onMsg);
+    clientB.off('receive_cinema_reaction', onReact);
+
+    expect(received.length).toBe(20);
+    expect(rateClient.connected).toBe(true);
+    rateClient.disconnect();
   });
 });
