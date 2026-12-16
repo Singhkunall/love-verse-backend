@@ -197,8 +197,7 @@ describe('Socket.IO cinema stream state and room-isolation known bugs', () => {
       expect(await rolledPromise).toEqual({ color: 'red', value: 6, movable: [0] });
     });
 
-    // known bug: ludo_roll relays to data.roomId without an isRoomMember check
-    it.fails('blocks ludo_roll from a non-member of data.roomId', async () => {
+    it('blocks ludo_roll from a non-member of data.roomId', async () => {
       const bob = await joinRoom('bob', 'alice_bob');
       const outsider = await joinRoom('outsider', 'outsider_other');
 
@@ -216,8 +215,7 @@ describe('Socket.IO cinema stream state and room-isolation known bugs', () => {
       expect(await movePromise).toEqual({ roomId: 'alice_bob', index: 4, symbol: 'X' });
     });
 
-    // known bug: ttt_move relays to data.roomId without an isRoomMember check
-    it.fails('blocks ttt_move from a non-member of data.roomId', async () => {
+    it('blocks ttt_move from a non-member of data.roomId', async () => {
       const bob = await joinRoom('bob', 'alice_bob');
       const outsider = await joinRoom('outsider', 'outsider_other');
 
@@ -235,8 +233,7 @@ describe('Socket.IO cinema stream state and room-isolation known bugs', () => {
       expect(await ansPromise).toEqual({ userId: 'alice', optionIndex: 2 });
     });
 
-    // known bug: send_quiz_answer relays to data.roomId without an isRoomMember check
-    it.fails('blocks send_quiz_answer from a non-member of data.roomId', async () => {
+    it('blocks send_quiz_answer from a non-member of data.roomId', async () => {
       const bob = await joinRoom('bob', 'alice_bob');
       const outsider = await joinRoom('outsider', 'outsider_other');
 

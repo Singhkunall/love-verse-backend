@@ -331,19 +331,22 @@ io.on("connection", (socket) => {
   });
 
   socket.on("initiate_typing_game", (data) => {
+    if (!isRoomMember(socket, data?.roomId)) return;
     io.to(data.roomId).emit("start_typing_game", { sentence: data.sentence });
   });
 
   socket.on("typing_progress", (data) => {
+    if (!isRoomMember(socket, data?.roomId)) return;
     socket.to(data.roomId).emit("partner_typing_progress", data);
   });
 
   socket.on("initiate_reaction_game", (data) => {
-    if (!data?.roomId) return;
+    if (!isRoomMember(socket, data?.roomId)) return;
     io.to(data.roomId).emit("start_reaction_game", { delayMs: data.delayMs });
   });
 
   socket.on("send_reaction_score", (data) => {
+    if (!isRoomMember(socket, data?.roomId)) return;
     socket.to(data.roomId).emit("partner_reaction_score", data);
   });
 
@@ -372,6 +375,7 @@ io.on("connection", (socket) => {
   });
 
   socket.on("initiate_memory_game", (data) => {
+    if (!isRoomMember(socket, data?.roomId)) return;
     io.to(data.roomId).emit("start_memory_game", {
       cards: data.cards,
       starter: data.starter,
@@ -379,10 +383,12 @@ io.on("connection", (socket) => {
   });
 
   socket.on("card_flip", (data) => {
+    if (!isRoomMember(socket, data?.roomId)) return;
     socket.to(data.roomId).emit("partner_card_flip", { cardId: data.cardId });
   });
 
   socket.on("no_match_turn_change", (data) => {
+    if (!isRoomMember(socket, data?.roomId)) return;
     socket.to(data.roomId).emit("turn_change");
   });
 
@@ -392,6 +398,7 @@ io.on("connection", (socket) => {
   });
 
   socket.on("memory_score_update", (data) => {
+    if (!isRoomMember(socket, data?.roomId)) return;
     socket.to(data.roomId).emit("partner_score_sync", {
       score: data.score,
       matchedIds: data.matchedIds,
@@ -399,6 +406,7 @@ io.on("connection", (socket) => {
   });
 
   socket.on("send_chess_move", (data) => {
+    if (!isRoomMember(socket, data?.roomId)) return;
     if (
       !data ||
       !data.roomId ||
@@ -412,7 +420,7 @@ io.on("connection", (socket) => {
   });
 
   socket.on("restart_chess_request", (data) => {
-    if (!data || !data.roomId) return;
+    if (!isRoomMember(socket, data?.roomId)) return;
     io.to(data.roomId).emit("restart_chess_game");
   });
 
@@ -575,6 +583,7 @@ io.on("connection", (socket) => {
 
   // LUDO EVENTS
   socket.on("ludo_roll", (data) => {
+    if (!isRoomMember(socket, data?.roomId)) return;
     socket.to(data.roomId).emit("ludo_rolled", {
       color: data.color,
       value: data.value,
@@ -583,20 +592,24 @@ io.on("connection", (socket) => {
   });
 
   socket.on("ludo_move", (data) => {
+    if (!isRoomMember(socket, data?.roomId)) return;
     socket
       .to(data.roomId)
       .emit("ludo_moved", { tokens: data.tokens, turn: data.turn });
   });
 
   socket.on("ludo_winner", (data) => {
+    if (!isRoomMember(socket, data?.roomId)) return;
     socket.to(data.roomId).emit("ludo_winner", { color: data.color });
   });
 
   socket.on("ludo_reset", (data) => {
+    if (!isRoomMember(socket, data?.roomId)) return;
     io.to(data.roomId).emit("ludo_reset");
   });
 
   socket.on("join_ludo", (data) => {
+    if (!isRoomMember(socket, data?.roomId)) return;
     socket.join(data.roomId);
   });
   // --- WATCH TOGETHER & CINEMA SIGNALING (SEC-03, SEC-05) ---
@@ -680,6 +693,7 @@ io.on("connection", (socket) => {
 
   // --- COUPLE QUIZ EVENTS ---
   socket.on("send_quiz_answer", (data) => {
+    if (!isRoomMember(socket, data?.roomId)) return;
     socket.to(data.roomId).emit("partner_quiz_answer", {
       userId: data.userId,
       optionIndex: data.optionIndex
@@ -687,6 +701,7 @@ io.on("connection", (socket) => {
   });
 
   socket.on("sync_quiz_round", (data) => {
+    if (!isRoomMember(socket, data?.roomId)) return;
     socket.to(data.roomId).emit("quiz_round_sync", {
       myScore: data.partnerScore,
       partnerScore: data.myScore
@@ -694,44 +709,46 @@ io.on("connection", (socket) => {
   });
 
   socket.on("trigger_next_quiz_round", (data) => {
+    if (!isRoomMember(socket, data?.roomId)) return;
     socket.to(data.roomId).emit("quiz_next_round_trigger", {
       nextRound: data.nextRound
     });
   });
 
   socket.on("quiz_game_over", (data) => {
+    if (!isRoomMember(socket, data?.roomId)) return;
     socket.to(data.roomId).emit("quiz_game_over_sync");
   });
 
   socket.on("trigger_quiz_reset", (data) => {
-    if (!data?.roomId) return;
+    if (!isRoomMember(socket, data?.roomId)) return;
     socket.to(data.roomId).emit("quiz_reset_trigger");
   });
 
   // --- TIC-TAC-TOE (LOVE GRID) EVENTS ---
   socket.on("ttt_move", (data) => {
-    if (!data?.roomId) return;
+    if (!isRoomMember(socket, data?.roomId)) return;
     socket.to(data.roomId).emit("ttt_move", data);
   });
 
   socket.on("ttt_reset", (data) => {
-    if (!data?.roomId) return;
+    if (!isRoomMember(socket, data?.roomId)) return;
     io.to(data.roomId).emit("ttt_reset", { starter: data.starter });
   });
 
   // --- WOULD YOU RATHER EVENTS ---
   socket.on("wyr_pick", (data) => {
-    if (!data?.roomId) return;
+    if (!isRoomMember(socket, data?.roomId)) return;
     socket.to(data.roomId).emit("wyr_partner_pick", data);
   });
 
   socket.on("wyr_next", (data) => {
-    if (!data?.roomId) return;
+    if (!isRoomMember(socket, data?.roomId)) return;
     io.to(data.roomId).emit("wyr_next_round", { nextRound: data.nextRound });
   });
 
   socket.on("wyr_reset", (data) => {
-    if (!data?.roomId) return;
+    if (!isRoomMember(socket, data?.roomId)) return;
     io.to(data.roomId).emit("wyr_reset_game");
   });
 
