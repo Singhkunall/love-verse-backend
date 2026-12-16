@@ -282,8 +282,7 @@ describe('Socket.IO cinema stream state and room-isolation known bugs', () => {
       });
     });
 
-    // known bug: order_placed relays to data.roomId without an isRoomMember check
-    it.fails('blocks order_placed from a non-member of data.roomId', async () => {
+    it('blocks order_placed from a non-member of data.roomId', async () => {
       const bob = await joinRoom('bob', 'alice_bob');
       const outsider = await joinRoom('outsider', 'outsider_other');
 
@@ -306,8 +305,7 @@ describe('Socket.IO cinema stream state and room-isolation known bugs', () => {
       await wishPromise;
     });
 
-    // known bug: wishlist_updated relays to data.roomId without an isRoomMember check
-    it.fails('blocks wishlist_updated from a non-member of data.roomId', async () => {
+    it('blocks wishlist_updated from a non-member of data.roomId', async () => {
       const bob = await joinRoom('bob', 'alice_bob');
       const outsider = await joinRoom('outsider', 'outsider_other');
 

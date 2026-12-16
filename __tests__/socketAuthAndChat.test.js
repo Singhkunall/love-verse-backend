@@ -278,9 +278,8 @@ describe('Socket.IO core, presence, and chat', () => {
       expect(longMsg.message).toHaveLength(2500);
     });
 
-    // known bug: send_message relays to data.room without an isRoomMember check
-    it.fails('blocks send_message from a user who is not a member of data.room', async () => {
-      vi.spyOn(Message.prototype, 'save').mockResolvedValue({ _id: 'msg-bad' });
+    it('blocks send_message from a user who is not a member of data.room', async () => {
+      const saveSpy = vi.spyOn(Message.prototype, 'save').mockResolvedValue({ _id: 'msg-bad' });
       const bob = await trackClient('bob');
       const outsider = await trackClient('outsider');
 
@@ -296,6 +295,7 @@ describe('Socket.IO core, presence, and chat', () => {
       });
 
       expect(await bobEvents).toEqual([]);
+      expect(saveSpy).not.toHaveBeenCalled();
     });
 
     it('relays typing to partner in same room', async () => {
@@ -311,8 +311,7 @@ describe('Socket.IO core, presence, and chat', () => {
       expect(await typingPromise).toEqual({ room: 'alice_bob', userId: 'alice' });
     });
 
-    // known bug: typing relays to data.room without an isRoomMember check
-    it.fails('blocks typing from a user who is not a member of data.room', async () => {
+    it('blocks typing from a user who is not a member of data.room', async () => {
       const bob = await trackClient('bob');
       const outsider = await trackClient('outsider');
       bob.emit('join_chat', 'alice_bob');
