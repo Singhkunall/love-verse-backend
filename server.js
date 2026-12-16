@@ -754,6 +754,7 @@ io.on("connection", (socket) => {
 
   // --- COUPLE BEATS MUSIC EVENTS ---
   socket.on("beats_play", (data) => {
+    if (!isRoomMember(socket, data?.roomId)) return;
     socket.to(data.roomId).emit("beats_play_sync", {
       trackIdx: data.trackIdx,
       currentTime: data.currentTime
@@ -761,10 +762,12 @@ io.on("connection", (socket) => {
   });
 
   socket.on("beats_pause", (data) => {
+    if (!isRoomMember(socket, data?.roomId)) return;
     socket.to(data.roomId).emit("beats_pause_sync");
   });
 
   socket.on("beats_change_track", (data) => {
+    if (!isRoomMember(socket, data?.roomId)) return;
     socket.to(data.roomId).emit("beats_track_sync", {
       trackIdx: data.trackIdx
     });
@@ -772,6 +775,7 @@ io.on("connection", (socket) => {
 
   // --- VIRTUAL TOUCH EVENTS ---
   socket.on("touch_move", (data) => {
+    if (!isRoomMember(socket, data?.roomId)) return;
     socket.to(data.roomId).emit("partner_touch_move", {
       userId: data.userId,
       nx: data.nx,
@@ -780,37 +784,38 @@ io.on("connection", (socket) => {
   });
 
   socket.on("touch_end", (data) => {
+    if (!isRoomMember(socket, data?.roomId)) return;
     socket.to(data.roomId).emit("partner_touch_end");
   });
 
   // --- LOVE DOODLE BOARD SOCKET EVENTS ---
   socket.on("draw_stroke", (data) => {
-    if (!data || !data.roomId) return;
+    if (!isRoomMember(socket, data?.roomId)) return;
     socket.to(data.roomId).emit("draw_stroke", data);
   });
 
   socket.on("cursor_move", (data) => {
-    if (!data || !data.roomId) return;
+    if (!isRoomMember(socket, data?.roomId)) return;
     socket.to(data.roomId).emit("cursor_move", data);
   });
 
   socket.on("canvas_clear", (data) => {
-    if (!data || !data.roomId) return;
+    if (!isRoomMember(socket, data?.roomId)) return;
     io.to(data.roomId).emit("canvas_clear");
   });
 
   socket.on("doodle_saved", (data) => {
-    if (!data || !data.roomId) return;
+    if (!isRoomMember(socket, data?.roomId)) return;
     io.to(data.roomId).emit("doodle_saved", data);
   });
 
   socket.on("stroke_undo", (data) => {
-    if (!data || !data.roomId) return;
+    if (!isRoomMember(socket, data?.roomId)) return;
     socket.to(data.roomId).emit("stroke_undo");
   });
 
   socket.on("stamp_place", (data) => {
-    if (!data || !data.roomId) return;
+    if (!isRoomMember(socket, data?.roomId)) return;
     socket.to(data.roomId).emit("stamp_place", data);
   });
 

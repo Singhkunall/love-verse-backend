@@ -251,8 +251,7 @@ describe('Socket.IO cinema stream state and room-isolation known bugs', () => {
       expect(await strokePromise).toEqual({ roomId: 'alice_bob', x: 10, y: 20 });
     });
 
-    // known bug: draw_stroke relays to data.roomId without an isRoomMember check
-    it.fails('blocks draw_stroke from a non-member of data.roomId', async () => {
+    it('blocks draw_stroke from a non-member of data.roomId', async () => {
       const bob = await joinRoom('bob', 'alice_bob');
       const outsider = await joinRoom('outsider', 'outsider_other');
 
