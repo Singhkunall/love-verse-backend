@@ -249,6 +249,7 @@ io.on("connection", (socket) => {
   socket.on("send_message", async (data) => {
     try {
       if (!data) return;
+      if (data.room && !isRoomMember(socket, data.room)) return;
       if (
         typeof data.message === "string" &&
         data.message.startsWith("http") &&
@@ -312,10 +313,12 @@ io.on("connection", (socket) => {
   });
 
   socket.on("update_task", (data) => {
+    if (!isRoomMember(socket, data?.roomId)) return;
     io.to(data.roomId).emit("task_updated");
   });
 
   socket.on("new_wishlist_item", (data) => {
+    if (!isRoomMember(socket, data?.roomId)) return;
     socket.to(data.roomId).emit("wishlist_updated", {
       message: "Partner ne Wishlist mein kuch naya dala hai! 🎁",
       item: data.item,
@@ -323,6 +326,7 @@ io.on("connection", (socket) => {
   });
 
   socket.on("delete_wishlist_item", (data) => {
+    if (!isRoomMember(socket, data?.roomId)) return;
     socket.to(data.roomId).emit("wishlist_updated");
   });
 
@@ -346,6 +350,7 @@ io.on("connection", (socket) => {
   const handleVoiceNoteBroadcast = (data) => {
     if (!data) return;
     const room = data.roomId || data.room;
+    if (!isRoomMember(socket, room)) return;
     let recipientId = data.receiverId || data.to;
     if (!recipientId && room && typeof room === 'string' && room.includes('_')) {
       const parts = room.split('_');
@@ -362,6 +367,7 @@ io.on("connection", (socket) => {
   socket.on("send_voice_note", handleVoiceNoteBroadcast);
 
   socket.on("voice_note_reaction", (data) => {
+    if (!isRoomMember(socket, data?.roomId)) return;
     socket.to(data.roomId).emit("voice_reaction_update", data);
   });
 
@@ -381,6 +387,7 @@ io.on("connection", (socket) => {
   });
 
   socket.on("universe_pin_added", (data) => {
+    if (!isRoomMember(socket, data?.roomId)) return;
     socket.to(data.roomId).emit("universe_pin_added");
   });
 
@@ -467,14 +474,14 @@ io.on("connection", (socket) => {
   });
 
   socket.on("send_anniversary_toast", (data) => {
-    if (!data || !data.roomId) return;
+    if (!isRoomMember(socket, data?.roomId)) return;
     io.to(data.roomId).emit("receive_anniversary_toast", {
       senderName: data.senderName
     });
   });
 
   socket.on("send_anniversary_letter", (data) => {
-    if (!data || !data.roomId) return;
+    if (!isRoomMember(socket, data?.roomId)) return;
     io.to(data.roomId).emit("receive_anniversary_letter", {
       senderName: data.senderName,
       letter: data.letter
@@ -492,12 +499,13 @@ io.on("connection", (socket) => {
   });
 
   socket.on("typing", (data) => {
+    if (!isRoomMember(socket, data?.room)) return;
     socket.to(data.room).emit("display_typing", data);
   });
 
   socket.on("send_msg_reaction", async (data) => {
     try {
-      if (!data?.room) return;
+      if (!isRoomMember(socket, data?.room)) return;
       socket.to(data.room).emit("receive_msg_reaction", data);
       if (data.messageId) {
         const msg = await Message.findById(data.messageId);
@@ -515,11 +523,12 @@ io.on("connection", (socket) => {
   });
 
   socket.on("new_calendar_event", (data) => {
+    if (!isRoomMember(socket, data?.roomId)) return;
     socket.to(data.roomId).emit("calendar_updated");
   });
 
   socket.on("send_nudge", (data) => {
-    if (!data?.roomId) return;
+    if (!isRoomMember(socket, data?.roomId)) return;
     socket.to(data.roomId).emit("receive_nudge", {
       senderName: data.senderName,
     });
@@ -536,7 +545,7 @@ io.on("connection", (socket) => {
   });
 
   socket.on("update_location", (data) => {
-    if (!data?.roomId) return;
+    if (!isRoomMember(socket, data?.roomId)) return;
     socket.to(data.roomId).emit("location_updated", data);
   });
 
@@ -547,7 +556,7 @@ io.on("connection", (socket) => {
 
   socket.on("mood_updated", (data) => {
     const payload = { mood: data?.mood };
-    if (data?.roomId) socket.to(data.roomId).emit("partner_mood_updated", payload);
+    if (data?.roomId && isRoomMember(socket, data.roomId)) socket.to(data.roomId).emit("partner_mood_updated", payload);
     if (data?.partnerId) {
       socket.to(data.partnerId).emit("partner_mood_updated", payload);
       sendPushNotification({
@@ -560,7 +569,7 @@ io.on("connection", (socket) => {
   });
 
   socket.on("anniversary_updated", (data) => {
-    socket.to(data.roomId).emit("partner_mood_updated");
+    if (data?.roomId && isRoomMember(socket, data.roomId)) socket.to(data.roomId).emit("partner_mood_updated");
     socket.to(data.partnerId).emit("partner_mood_updated");
   });
 
@@ -656,6 +665,7 @@ io.on("connection", (socket) => {
   });
 
   socket.on('order_placed', (data) => {
+    if (!isRoomMember(socket, data?.roomId)) return;
     socket.to(data.roomId).emit('order_placed', { 
       placedBy: data.placedBy,
       platform: data.platform,
@@ -664,7 +674,7 @@ io.on("connection", (socket) => {
   });
 
   socket.on('wishlist_updated', (data) => {
-    if (!data?.roomId) return;
+    if (!isRoomMember(socket, data?.roomId)) return;
     socket.to(data.roomId).emit('wishlist_updated');
   });
 
