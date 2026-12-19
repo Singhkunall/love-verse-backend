@@ -10,13 +10,17 @@ const PLANS = {
   yearly: { id: 'yearly', name: 'Love-Verse Plus Yearly', amountPaise: 49900, days: 365 },
 };
 
-async function grantCouplePremium(userId, planId) {
+async function grantCouplePremium(userId, planId, paymentId = null) {
   const plan = PLANS[planId] || PLANS.monthly;
   const expiresAt = new Date(Date.now() + plan.days * 24 * 60 * 60 * 1000);
+  const updateFields = { isPremium: true, premiumPlan: plan.id, premiumExpiresAt: expiresAt };
+  if (paymentId) {
+    updateFields.lastRazorpayPaymentId = paymentId;
+  }
 
   const user = await User.findByIdAndUpdate(
     userId,
-    { isPremium: true, premiumPlan: plan.id, premiumExpiresAt: expiresAt },
+    updateFields,
     { new: true }
   );
 
@@ -80,10 +84,11 @@ router.post('/create-order', async (req, res) => {
 // Verify Razorpay payment signature and unlock Premium for both partners
 router.post('/verify', async (req, res) => {
   try {
-    const { razorpay_order_id, razorpay_payment_id, razorpay_signature, planId = 'monthly' } = req.body;
+    const { razorpay_order_id, razorpay_payment_id, razorpay_signature } = req.body;
+    const keyId = process.env.RAZORPAY_KEY_ID;
     const keySecret = process.env.RAZORPAY_KEY_SECRET;
 
-    if (!keySecret || !razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
+    if (!keyId || !keySecret || !razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
       return res.status(400).json({ message: 'Invalid payment verification payload' });
     }
 
@@ -96,7 +101,29 @@ router.post('/verify', async (req, res) => {
       return res.status(400).json({ message: 'Payment signature verification failed!' });
     }
 
-    const result = await grantCouplePremium(req.userId, planId);
+    const existingUser = await User.findById(req.userId);
+    if (existingUser?.lastRazorpayPaymentId === razorpay_payment_id) {
+      return res.status(400).json({ message: 'Payment already verified' });
+    }
+
+    const razorpay = new Razorpay({ key_id: keyId, key_secret: keySecret });
+    const order = await razorpay.orders.fetch(razorpay_order_id);
+    if (!order) {
+      return res.status(400).json({ message: 'Payment order not found' });
+    }
+
+    if (order.notes?.userId && String(order.notes.userId) !== String(req.userId)) {
+      return res.status(403).json({ message: 'Order does not belong to this user' });
+    }
+
+    const resolvedPlanId =
+      order.notes?.planId && PLANS[order.notes.planId]
+        ? order.notes.planId
+        : Number(order.amount) >= PLANS.yearly.amountPaise
+          ? 'yearly'
+          : 'monthly';
+
+    const result = await grantCouplePremium(req.userId, resolvedPlanId, razorpay_payment_id);
     res.json({
       success: true,
       isPremium: true,

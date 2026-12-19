@@ -24,6 +24,7 @@ const userSchema = new mongoose.Schema({
   isPremium: { type: Boolean, default: false },
   premiumPlan: { type: String, default: null },
   premiumExpiresAt: { type: Date, default: null },
+  lastRazorpayPaymentId: { type: String, default: null },
   resetOtpHash: { type: String, default: null },
   resetOtpExpires: { type: Date, default: null }
 }, { timestamps: true });
