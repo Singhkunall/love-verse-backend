@@ -3,6 +3,7 @@ const express = require('express');
 const request = require('supertest');
 const crypto = require('crypto');
 const User = require('../models/User');
+const ProcessedPayment = require('../models/ProcessedPayment');
 
 const ordersCreateMock = vi.fn();
 const ordersFetchMock = vi.fn();
@@ -49,6 +50,18 @@ describe('paymentRoutes', () => {
     ordersFetchMock.mockReset();
     vi.restoreAllMocks();
     vi.spyOn(console, 'error').mockImplementation(() => {});
+    const seenPaymentIds = new Set();
+    vi.spyOn(ProcessedPayment, 'create').mockImplementation(async (doc) => {
+      if (seenPaymentIds.has(doc.paymentId)) {
+        throw Object.assign(new Error('E11000 duplicate key error'), { code: 11000 });
+      }
+      seenPaymentIds.add(doc.paymentId);
+      return doc;
+    });
+    vi.spyOn(ProcessedPayment, 'deleteOne').mockImplementation(async (filter) => {
+      if (filter?.paymentId) seenPaymentIds.delete(filter.paymentId);
+      return { deletedCount: 1 };
+    });
   });
 
   afterEach(() => {
@@ -351,23 +364,122 @@ describe('paymentRoutes', () => {
     it('refuses replaying the same razorpay_payment_id with 400', async () => {
       process.env.RAZORPAY_KEY_ID = 'rzp_test_key';
       process.env.RAZORPAY_KEY_SECRET = 'rzp_test_secret';
-      vi.spyOn(User, 'findById').mockResolvedValue({
-        _id: 'user-1',
-        lastRazorpayPaymentId: 'pay_replayed',
+      ordersFetchMock.mockResolvedValue({
+        id: 'ord_1',
+        amount: 9900,
+        notes: { userId: 'user-1', planId: 'monthly' },
       });
-      const updateSpy = vi.spyOn(User, 'findByIdAndUpdate');
+      const updateSpy = vi.spyOn(User, 'findByIdAndUpdate').mockResolvedValue({ _id: 'user-1' });
       const sig = signRazorpay('ord_1', 'pay_replayed', 'rzp_test_secret');
 
-      const res = await request(createTestApp('user-1')).post('/verify').send({
+      const first = await request(createTestApp('user-1')).post('/verify').send({
         razorpay_order_id: 'ord_1',
         razorpay_payment_id: 'pay_replayed',
         razorpay_signature: sig,
       });
+      expect(first.status).toBe(200);
 
-      expect(res.status).toBe(400);
-      expect(res.body).toEqual({ message: 'Payment already verified' });
-      expect(ordersFetchMock).not.toHaveBeenCalled();
-      expect(updateSpy).not.toHaveBeenCalled();
+      const second = await request(createTestApp('user-1')).post('/verify').send({
+        razorpay_order_id: 'ord_1',
+        razorpay_payment_id: 'pay_replayed',
+        razorpay_signature: sig,
+      });
+      expect(second.status).toBe(400);
+      expect(second.body).toEqual({ message: 'Payment already verified' });
+      expect(updateSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('refuses replaying an older payment id even after a newer payment succeeded', async () => {
+      process.env.RAZORPAY_KEY_ID = 'rzp_test_key';
+      process.env.RAZORPAY_KEY_SECRET = 'rzp_test_secret';
+      ordersFetchMock.mockResolvedValue({
+        id: 'ord_1',
+        amount: 9900,
+        notes: { userId: 'user-1', planId: 'monthly' },
+      });
+      const updateSpy = vi.spyOn(User, 'findByIdAndUpdate').mockResolvedValue({ _id: 'user-1' });
+      const app = createTestApp('user-1');
+
+      const sig1 = signRazorpay('ord_1', 'pay_old', 'rzp_test_secret');
+      const sig2 = signRazorpay('ord_1', 'pay_new', 'rzp_test_secret');
+
+      expect((await request(app).post('/verify').send({ razorpay_order_id: 'ord_1', razorpay_payment_id: 'pay_old', razorpay_signature: sig1 })).status).toBe(200);
+      expect((await request(app).post('/verify').send({ razorpay_order_id: 'ord_1', razorpay_payment_id: 'pay_new', razorpay_signature: sig2 })).status).toBe(200);
+
+      const replayOld = await request(app).post('/verify').send({
+        razorpay_order_id: 'ord_1',
+        razorpay_payment_id: 'pay_old',
+        razorpay_signature: sig1,
+      });
+      expect(replayOld.status).toBe(400);
+      expect(replayOld.body).toEqual({ message: 'Payment already verified' });
+      expect(updateSpy).toHaveBeenCalledTimes(2);
+    });
+
+    it('allows only one grant under concurrent /verify requests with the same payment id', async () => {
+      process.env.RAZORPAY_KEY_ID = 'rzp_test_key';
+      process.env.RAZORPAY_KEY_SECRET = 'rzp_test_secret';
+      ordersFetchMock.mockResolvedValue({
+        id: 'ord_conc',
+        amount: 9900,
+        notes: { userId: 'user-1', planId: 'monthly' },
+      });
+
+      let releaseGrant;
+      const grantGate = new Promise((resolve) => {
+        releaseGrant = resolve;
+      });
+      const updateSpy = vi.spyOn(User, 'findByIdAndUpdate').mockImplementation(async () => {
+        await grantGate;
+        return { _id: 'user-1' };
+      });
+      const app = createTestApp('user-1');
+      const sig = signRazorpay('ord_conc', 'pay_conc', 'rzp_test_secret');
+      const body = {
+        razorpay_order_id: 'ord_conc',
+        razorpay_payment_id: 'pay_conc',
+        razorpay_signature: sig,
+      };
+
+      const p1 = request(app).post('/verify').send(body);
+      const p2 = request(app).post('/verify').send(body);
+      await new Promise((r) => setTimeout(r, 25));
+      releaseGrant();
+
+      const [r1, r2] = await Promise.all([p1, p2]);
+      const statuses = [r1.status, r2.status].sort();
+      expect(statuses).toEqual([200, 400]);
+      expect(updateSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('rolls back the ProcessedPayment claim if grantCouplePremium fails so a retry succeeds', async () => {
+      process.env.RAZORPAY_KEY_ID = 'rzp_test_key';
+      process.env.RAZORPAY_KEY_SECRET = 'rzp_test_secret';
+      ordersFetchMock.mockResolvedValue({
+        id: 'ord_retry',
+        amount: 9900,
+        notes: { userId: 'user-1', planId: 'monthly' },
+      });
+      const updateSpy = vi
+        .spyOn(User, 'findByIdAndUpdate')
+        .mockRejectedValueOnce(new Error('Transient DB error'))
+        .mockResolvedValueOnce({ _id: 'user-1' });
+      const app = createTestApp('user-1');
+      const sig = signRazorpay('ord_retry', 'pay_retry', 'rzp_test_secret');
+      const body = {
+        razorpay_order_id: 'ord_retry',
+        razorpay_payment_id: 'pay_retry',
+        razorpay_signature: sig,
+      };
+
+      const failed = await request(app).post('/verify').send(body);
+      expect(failed.status).toBe(500);
+      expect(ProcessedPayment.deleteOne).toHaveBeenCalledWith({ paymentId: 'pay_retry' });
+
+      const retried = await request(app).post('/verify').send(body);
+      expect(retried.status).toBe(200);
+      expect(retried.body.premiumPlan).toBe('monthly');
+      expect(updateSpy).toHaveBeenCalledTimes(2);
     });
 
     it('returns safe 500 error when razorpay.orders.fetch fails', async () => {
