@@ -56,8 +56,7 @@ describe('doodleRoutes', () => {
       expect(res.body.errors).toBeUndefined();
     });
 
-    // known bug: a user from another couple can read or change this room's data
-    it.fails('returns 403 when user is not a member of the room', async () => {
+    it('returns 403 when user is not a member of the room', async () => {
       const sortMock = vi.fn().mockResolvedValue([]);
       vi.spyOn(Doodle, 'find').mockReturnValue({ sort: sortMock });
 
@@ -128,8 +127,7 @@ describe('doodleRoutes', () => {
       expect(res.body.stack).toBeUndefined();
     });
 
-    // known bug: a user from another couple can read or change this room's data
-    it.fails('returns 403 when user is not a member of data.roomId', async () => {
+    it('returns 403 when user is not a member of data.roomId', async () => {
       vi.spyOn(cloudinary.uploader, 'upload').mockResolvedValue({
         secure_url: 'https://cdn.example.com/doodle.png',
       });
@@ -147,6 +145,7 @@ describe('doodleRoutes', () => {
 
   describe('DELETE /:id', () => {
     it('deletes doodle owned by the user room and returns success message', async () => {
+      vi.spyOn(Doodle, 'findById').mockResolvedValue({ _id: 'd1', roomId: 'userA_userB' });
       const delSpy = vi.spyOn(Doodle, 'findByIdAndDelete').mockResolvedValue({ _id: 'd1' });
 
       const res = await request(createTestApp('userA')).delete('/d1');
@@ -156,7 +155,19 @@ describe('doodleRoutes', () => {
       expect(res.body).toEqual({ message: 'Doodle deleted successfully' });
     });
 
+    it('returns 404 when the doodle is not found', async () => {
+      vi.spyOn(Doodle, 'findById').mockResolvedValue(null);
+      const delSpy = vi.spyOn(Doodle, 'findByIdAndDelete');
+
+      const res = await request(createTestApp('userA')).delete('/missing');
+
+      expect(res.status).toBe(404);
+      expect(res.body).toEqual({ message: 'Doodle not found' });
+      expect(delSpy).not.toHaveBeenCalled();
+    });
+
     it('returns 500 with safe message on database failure', async () => {
+      vi.spyOn(Doodle, 'findById').mockResolvedValue({ _id: 'd1', roomId: 'userA_userB' });
       vi.spyOn(Doodle, 'findByIdAndDelete').mockRejectedValue(new Error('Delete error'));
 
       const res = await request(createTestApp('userA')).delete('/d1');
@@ -165,8 +176,7 @@ describe('doodleRoutes', () => {
       expect(res.body).toEqual({ message: 'Delete error' });
     });
 
-    // known bug: a user from another couple can read or change this room's data
-    it.fails('returns 403 when deleting a doodle owned by another room', async () => {
+    it('returns 403 when deleting a doodle owned by another room', async () => {
       vi.spyOn(Doodle, 'findById').mockResolvedValue({ _id: 'd1', roomId: 'other1_other2' });
       const delSpy = vi.spyOn(Doodle, 'findByIdAndDelete').mockResolvedValue({});
 

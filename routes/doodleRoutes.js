@@ -2,9 +2,10 @@ const express = require('express');
 const router = express.Router();
 const Doodle = require('../models/Doodle');
 const cloudinary = require('cloudinary').v2;
+const { verifyRoomAccess } = require('../middleware/authMiddleware');
 
 // GET /api/doodle/:roomId — fetch all doodles for room
-router.get('/:roomId', async (req, res) => {
+router.get('/:roomId', verifyRoomAccess, async (req, res) => {
   try {
     const doodles = await Doodle.find({ roomId: req.params.roomId }).sort({ createdAt: -1 });
     res.json(doodles);
@@ -14,7 +15,7 @@ router.get('/:roomId', async (req, res) => {
 });
 
 // POST /api/doodle/save — upload canvas drawing to Cloudinary & save in MongoDB
-router.post('/save', async (req, res) => {
+router.post('/save', verifyRoomAccess, async (req, res) => {
   try {
     const { roomId, imageBase64, savedBy, savedByName, title } = req.body;
     if (!roomId || !imageBase64) {
@@ -44,6 +45,14 @@ router.post('/save', async (req, res) => {
 // DELETE /api/doodle/:id — delete a saved doodle
 router.delete('/:id', async (req, res) => {
   try {
+    const doodle = await Doodle.findById(req.params.id);
+    if (!doodle) {
+      return res.status(404).json({ message: 'Doodle not found' });
+    }
+    const parts = String(doodle.roomId || '').split('_');
+    if (parts.length >= 2 && !parts.includes(String(req.userId))) {
+      return res.status(403).json({ message: 'Forbidden: You do not have access to this room' });
+    }
     await Doodle.findByIdAndDelete(req.params.id);
     res.json({ message: 'Doodle deleted successfully' });
   } catch (err) {
