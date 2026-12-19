@@ -2,6 +2,7 @@ const express = require('express');
 const crypto = require('crypto');
 const Razorpay = require('razorpay');
 const User = require('../models/User');
+const ProcessedPayment = require('../models/ProcessedPayment');
 
 const router = express.Router();
 
@@ -101,11 +102,6 @@ router.post('/verify', async (req, res) => {
       return res.status(400).json({ message: 'Payment signature verification failed!' });
     }
 
-    const existingUser = await User.findById(req.userId);
-    if (existingUser?.lastRazorpayPaymentId === razorpay_payment_id) {
-      return res.status(400).json({ message: 'Payment already verified' });
-    }
-
     const razorpay = new Razorpay({ key_id: keyId, key_secret: keySecret });
     const order = await razorpay.orders.fetch(razorpay_order_id);
     if (!order) {
@@ -123,7 +119,27 @@ router.post('/verify', async (req, res) => {
           ? 'yearly'
           : 'monthly';
 
-    const result = await grantCouplePremium(req.userId, resolvedPlanId, razorpay_payment_id);
+    try {
+      await ProcessedPayment.create({
+        paymentId: razorpay_payment_id,
+        userId: req.userId,
+        orderId: razorpay_order_id,
+        planId: resolvedPlanId,
+      });
+    } catch (claimErr) {
+      if (claimErr?.code === 11000) {
+        return res.status(400).json({ message: 'Payment already verified' });
+      }
+      throw claimErr;
+    }
+
+    let result;
+    try {
+      result = await grantCouplePremium(req.userId, resolvedPlanId, razorpay_payment_id);
+    } catch (grantErr) {
+      await ProcessedPayment.deleteOne({ paymentId: razorpay_payment_id }).catch(() => {});
+      throw grantErr;
+    }
     res.json({
       success: true,
       isPremium: true,
